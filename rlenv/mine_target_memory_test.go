@@ -141,6 +141,39 @@ func TestMineTargetMemory_OutsideSearchRadiusIsRejected(t *testing.T) {
 	}
 }
 
+// TestActionMineRemembered_IllegalWhenSightingOutsideRange is the fix
+// found live, 2026-11-28: mineRememberedCandidateExists used to be a pure,
+// unbounded mirror of ActionMineRemembered's own dispatch-time lookup -
+// with no distance bound of its own, a remembered sighting over a
+// thousand blocks away could still make the action legal, and the real
+// dispatch (agent.MineRememberedBlock, no clamp of its own either) then
+// took 5, then 6.5, then 8.5+ minutes to time out walking/tunneling
+// there, freezing that one environment's Step calls the whole time
+// (confirmed live: a bot spectated standing still for 16+ minutes). The
+// gate must stay scoped to what the fast shortcut can actually reach
+// quickly, the same bound rememberedMineTarget's own goto-based routing
+// already applied.
+func TestActionMineRemembered_IllegalWhenSightingOutsideRange(t *testing.T) {
+	inner := newFakeAgent(0, 0, 0)
+	inner.setMineBlockHidden(true)
+	agent := &fakeMineTargetMemoryAgent{fakeAgent: inner, pos: models.V3{X: 1000, Y: 0, Z: 0}, found: true}
+
+	cfg := mineTargetMemoryTestConfig()
+	cfg.MineSearchRadius = 8
+
+	env, err := rlenv.New(agent, actions.NewRegistry(), cfg)
+	if err != nil {
+		t.Fatalf("rlenv.New: %v", err)
+	}
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	if legal := env.ActionMask()[rlenv.ActionMineRemembered]; legal {
+		t.Fatalf("ActionMineRemembered legal = true, want false (remembered sighting is 1000 blocks away, far outside MineSearchRadius 8)")
+	}
+}
+
 // buriedMineTargetMemoryTestConfig poses a buried mine task (the
 // reachability problem ApproachOptions.SkipUnreachableFallback/this file's
 // own buried-specific tests address) with UseMineTargetMemory enabled.

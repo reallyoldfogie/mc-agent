@@ -1098,13 +1098,25 @@ func (Mine) Execute(ctx context.Context, agent models.CommandAgent, args []strin
 // argument to MineBlockAt is a placeholder: the real implementation
 // computes the best face itself from the agent's position (see
 // agent/actions.go's MineBlockAt doc comment).
+//
+// No chat announcement on error (unlike most of this file's other
+// commands) - found live, 2026-11-28: "mine" is dispatched every RL Step
+// across every parallel bot (rlenv's own ActionMine), so broadcasting a
+// chat message on every one of its frequent, ordinary failures costs a
+// server-wide packet fan-out per occurrence (the same class of problem
+// MoveToQuiet exists to avoid for movement) and actively hid the real
+// culprit behind a stuck-bot investigation: a failure genuinely caused by
+// agent A showed up, via chat received by every connected client, in
+// every other agent's own per-connection log too, each tagged with that
+// receiving agent's name as if it were their own failure. The returned
+// err already reaches rlenv's own dispatch-result logging either way, so
+// nothing is lost for the training path; an interactive player typing
+// "mine" still sees MineBlockAt's own in-progress chat (e.g.
+// "[MineBlockAt] Mining ... face=... breakTime=...") even without this.
 func mineAt(ctx context.Context, agent models.CommandAgent, x, y, z float64) models.Completion {
 	completion, resolve := models.NewCompletion()
 	go func() {
 		err := agent.MineBlockAt(ctx, models.V3{X: x, Y: y, Z: z}, models.FaceDown)
-		if err != nil {
-			_ = agent.SendChat("Mine error: " + err.Error())
-		}
 		resolve(err)
 	}()
 	return completion
@@ -1121,6 +1133,17 @@ type MineRemembered struct{}
 
 func (MineRemembered) Name() string  { return "mineremembered" }
 func (MineRemembered) Usage() string { return "mineRemembered <blockName>" }
+
+// Execute has no chat announcement on error or "not found" (unlike most
+// of this file's other commands) - found live, 2026-11-25 ("not found":
+// one agent logged >139,000 consecutive "I don't remember seeing X" lines
+// over 7.5 hours before actionLegal's own mask closed off the common
+// case) and 2026-11-28 ("error": the same broadcast-fan-out cost and
+// diagnostic-confusion hazard as mineAt's own "Mine error:" removal
+// above - see that function's doc comment for the live incident, a
+// genuinely stuck bot's failure appearing, via chat, in every OTHER
+// connected agent's own log). rlenv's own dispatch-result logging already
+// captures err without this.
 func (MineRemembered) Execute(ctx context.Context, agent models.CommandAgent, args []string) (models.Completion, error) {
 	if len(args) != 1 {
 		_ = agent.SendChat("Usage: mineRemembered <blockName>")
@@ -1129,13 +1152,7 @@ func (MineRemembered) Execute(ctx context.Context, agent models.CommandAgent, ar
 	blockName := args[0]
 	completion, resolve := models.NewCompletion()
 	go func() {
-		found, err := agent.MineRememberedBlock(ctx, blockName)
-		switch {
-		case err != nil:
-			_ = agent.SendChat("Mine remembered error: " + err.Error())
-		case !found:
-			_ = agent.SendChat(fmt.Sprintf("I don't remember seeing %s anywhere", blockName))
-		}
+		_, err := agent.MineRememberedBlock(ctx, blockName)
 		resolve(err)
 	}()
 	return completion, nil

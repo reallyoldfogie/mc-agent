@@ -2178,16 +2178,23 @@ func (e *Environment) refreshMineTarget(ctx context.Context) error {
 		e.mineRememberedCandidateExists = false
 		return nil
 	}
-	// One unconditional, unbounded lookup per Step - independent of
+	// One unconditional, unbounded STORE lookup per Step - independent of
 	// mineTargetMemoryEnabled()/Config.UseMineTargetMemory (unlike the
-	// dig-there routing below), since it backs mineRememberedCandidateExists
-	// (actionLegal's own gate, which must mirror ActionMineRemembered's own
-	// unconditional dispatch-time lookup exactly) as well as
-	// rememberedMineTarget's routing below - seeing this result once here
-	// and threading it through means Step costs exactly the one store
+	// dig-there routing below), since both mineRememberedCandidateExists
+	// below and rememberedMineTarget's routing further down need to see
+	// the same result, and this means Step costs exactly the one store
 	// query it always did before mineRememberedCandidateExists existed.
+	// mineRememberedCandidateExists itself, however, is no longer a pure
+	// mirror of this unbounded lookup - see mineRememberedWithinRange's
+	// own doc comment for why a distance bound was added there 2026-11-28.
 	sightingPos, sightingFound := e.mineRememberedSighting(target)
-	e.mineRememberedCandidateExists = sightingFound && !e.isMineRememberedDirectUnreachable(sightingPos)
+	withinRange := sightingFound
+	if withinRange {
+		if botPos, _, _, ok := e.agent.GetPosition(); ok {
+			withinRange = e.mineRememberedWithinRange(botPos, sightingPos)
+		}
+	}
+	e.mineRememberedCandidateExists = withinRange && !e.isMineRememberedDirectUnreachable(sightingPos)
 	x, y, z, found, err := e.agent.FindVisibleBlock(ctx, target, e.cfg.MineSearchRadius)
 	if err != nil {
 		return fmt.Errorf("rlenv: resolving mine target: %w", err)
@@ -2369,18 +2376,46 @@ func (e *Environment) rememberedMineTarget(target string, sightingPos models.V3,
 	if !ok {
 		return 0, 0, 0, false
 	}
-	// Bounded by buriedExploreRadius() for a buried-style task, not
-	// MineSearchRadius - that one bounds the live FindVisibleBlock search
-	// (deliberately tight, since anything live-visible is already close
-	// by construction), but the footprint memory-reset.go's own
-	// clear/seed feature actually populates is buriedExploreRadius()'s
-	// (half of Config.MineBuriedExploreRadius, falling back to
-	// MineSearchRadius/2) - found live, 2026-11-25: this run's curriculum
-	// sets MineSearchRadius=16 but MineBuriedExploreRadius=80 (half=40),
-	// so bounding by the former would've silently ignored the majority of
-	// what gets seeded. Outside a buried-style task, MineSearchRadius
-	// remains the right bound - unchanged from UseMineTargetMemory's
-	// original (2026-11-17) behavior.
+	if !e.mineRememberedWithinRange(botPos, pos) {
+		return 0, 0, 0, false
+	}
+	return pos.X, pos.Y, pos.Z, true
+}
+
+// mineRememberedWithinRange reports whether sightingPos is close enough to
+// botPos for a buried-style search to treat it as a real candidate -
+// bounded by buriedExploreRadius() for a buried-style task, not
+// MineSearchRadius - that one bounds the live FindVisibleBlock search
+// (deliberately tight, since anything live-visible is already close by
+// construction), but the footprint memory-reset.go's own clear/seed
+// feature actually populates is buriedExploreRadius()'s (half of Config.
+// MineBuriedExploreRadius, falling back to MineSearchRadius/2) - found
+// live, 2026-11-25: this run's curriculum sets MineSearchRadius=16 but
+// MineBuriedExploreRadius=80 (half=40), so bounding by the former would've
+// silently ignored the majority of what gets seeded. Outside a
+// buried-style task, MineSearchRadius remains the right bound - unchanged
+// from UseMineTargetMemory's original (2026-11-17) behavior.
+//
+// Originally only applied to rememberedMineTarget's own goto-based
+// routing below, deliberately left out of mineRememberedCandidateExists
+// (actionLegal's ActionMineRemembered gate) on the theory that gate had to
+// mirror ActionMineRemembered's own dispatch-time lookup exactly, which
+// has no distance bound of its own. Found live, 2026-11-28: with no bound
+// there at all, the persistent world-memory store's "nearest remembered
+// sighting" for a block name can resolve to one well over a thousand
+// blocks away if nothing closer has ever been recorded for it, and
+// ActionMineRemembered's own dispatch has no clamp like
+// dispatchGoToTarget's blindExploreStepDistance either - the resulting
+// MoveTo/tunnel execution took 5, then 6.5, then 8.5+ minutes (growing on
+// each retry) before timing out, during which that one environment's Step
+// calls were effectively frozen the whole time (confirmed live: a bot
+// spectated "standing still at the end of a deep mine" for 16+ minutes
+// straight). mineRememberedCandidateExists now applies this same bound
+// too, so the fast direct-mine shortcut stays scoped to what it can
+// actually reach quickly - the goto-based system remains free to slowly
+// close a large distance over many clamped steps if the policy chooses
+// to, exactly as it already does for blind exploration.
+func (e *Environment) mineRememberedWithinRange(botPos, sightingPos models.V3) bool {
 	radius := float64(e.cfg.MineSearchRadius)
 	if e.mineTargetMemoryEnabled() {
 		if r := e.buriedExploreRadius(); r > 0 {
@@ -2390,11 +2425,8 @@ func (e *Environment) rememberedMineTarget(target string, sightingPos models.V3,
 	if radius <= 0 {
 		radius = float64(DefaultConfig().MineSearchRadius)
 	}
-	dx, dy, dz := pos.X-botPos.X, pos.Y-botPos.Y, pos.Z-botPos.Z
-	if dx*dx+dy*dy+dz*dz > radius*radius {
-		return 0, 0, 0, false
-	}
-	return pos.X, pos.Y, pos.Z, true
+	dx, dy, dz := sightingPos.X-botPos.X, sightingPos.Y-botPos.Y, sightingPos.Z-botPos.Z
+	return dx*dx+dy*dy+dz*dz <= radius*radius
 }
 
 // refreshSleepTarget mirrors refreshMineTarget exactly, searching for a bed
