@@ -2,6 +2,7 @@ package rlenv_test
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"testing"
 
@@ -255,6 +256,57 @@ func TestMineTargetMemory_BuriedTaskGivesUpAfterArrivingWithNothingFound(t *test
 	}
 	if dist := distanceToForTest(inner.x, inner.y, inner.z, memX+0.5, memY, memZ); dist < 0.5 {
 		t.Fatalf("bot stayed at the rejected memory position (%.2f,%.2f,%.2f), moved only %.2f blocks - want it to resume blind exploration instead of re-locking onto a position that already proved empty", inner.x, inner.y, inner.z, dist)
+	}
+}
+
+// TestMineTargetMemory_BuriedTaskGivesUpWhenGoalUnreachable is the fix
+// found live, 2026-11-28: a memory-sourced known target the pathfinder
+// itself declares structurally unreachable (models.ErrGoalUnreachable - no
+// walkable-or-mineable cell within its own goal radius) can never satisfy
+// arrivedAtMineKnown's own give-up condition, since the bot will never
+// actually arrive there - the dispatch just fails identically every step.
+// Without this, that's an unbounded retry on a position that was never
+// going anywhere, functionally the same problem the original
+// ActionMineRemembered incident had. Step's own dispatch-result handling
+// must give up immediately instead of waiting for an arrival that
+// structurally can't happen.
+func TestMineTargetMemory_BuriedTaskGivesUpWhenGoalUnreachable(t *testing.T) {
+	inner := newFakeAgent(0, 0, 0)
+	inner.setMineBlockHidden(true)
+	const memX, memY, memZ = 2.0, 0.0, 2.0
+	agent := &fakeMineTargetMemoryAgent{fakeAgent: inner, pos: models.V3{X: memX, Y: memY, Z: memZ}, found: true}
+
+	env, err := rlenv.New(agent, actions.NewRegistry(), buriedMineTargetMemoryTestConfig())
+	if err != nil {
+		t.Fatalf("rlenv.New: %v", err)
+	}
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	callsAfterReset := len(agent.nearestRememberedBlockCalls)
+
+	// Simulate the pathfinder declaring the memory-sourced target
+	// structurally unreachable - no teleport, no arrival, the bot stays
+	// exactly where it started.
+	inner.moveToWithChatErr = fmt.Errorf("path not found: goal (%.1f,%.1f,%.1f) has no walkable cell within goal radius 0.50: %w", memX, memY, memZ, models.ErrGoalUnreachable)
+	if _, err := env.Step(context.Background(), rlenv.ActionGoToTarget); err != nil {
+		t.Fatalf("Step(ActionGoToTarget): %v", err)
+	}
+	if got := len(agent.nearestRememberedBlockCalls); got <= callsAfterReset {
+		t.Fatalf("NearestRememberedBlock calls after the unreachable failure = %d, want more than %d (must look for a fresh target after giving up)", got, callsAfterReset)
+	}
+
+	// The exact same position is still the only one NearestRememberedBlock
+	// offers (fakeMineTargetMemoryAgent is static) - a correct give-up must
+	// not re-lock onto it. Clear the injected error so a subsequent
+	// ActionGoToTarget dispatch can actually move the bot, toward blind
+	// exploration instead of the rejected position.
+	inner.moveToWithChatErr = nil
+	if _, err := env.Step(context.Background(), rlenv.ActionGoToTarget); err != nil {
+		t.Fatalf("Step(ActionGoToTarget): %v", err)
+	}
+	if dist := distanceToForTest(inner.x, inner.y, inner.z, memX, memY, memZ); dist < 0.5 {
+		t.Fatalf("bot headed back toward the rejected memory position (%.2f,%.2f,%.2f), only %.2f blocks away - want it to resume blind exploration instead of re-locking onto a position that was just declared unreachable", inner.x, inner.y, inner.z, dist)
 	}
 }
 

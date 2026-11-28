@@ -196,8 +196,8 @@ func (pf *aStarPathFinder) FindPath(ctx context.Context, start, goal models.V3, 
 			StartPos:   start,
 			GoalPos:    goal,
 			SearchTime: float64(time.Since(startTime).Milliseconds()),
-		}, fmt.Errorf("path not found: goal (%.1f,%.1f,%.1f) has no walkable cell within goal radius %.2f (likely inside a solid block or missing ground support)",
-			goal.X, goal.Y, goal.Z, pf.goalRadius)
+		}, fmt.Errorf("path not found: goal (%.1f,%.1f,%.1f) has no walkable cell within goal radius %.2f (likely inside a solid block or missing ground support): %w",
+			goal.X, goal.Y, goal.Z, pf.goalRadius, models.ErrGoalUnreachable)
 	}
 
 	// A fresh MovementValidator per call, not a shared field: this

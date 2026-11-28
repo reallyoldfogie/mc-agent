@@ -2261,10 +2261,15 @@ func (e *Environment) arrivedAtMineKnown() bool {
 // it rather than immediately re-offering the exact same stale or
 // deliberately-wrong sighting as "the nearest remembered one" again next
 // step, and resets mineEverSeen/mineKnownFromMemory so currentGoToTarget()
-// falls back to blind exploration again starting this same step. Called
-// from refreshMineTarget once the bot has arrived at a memory-sourced known
-// target without it ever turning visible - see mineKnownFromMemory's own
-// doc comment for why this never applies to a live-sighted known target.
+// falls back to blind exploration again starting this same step. Two
+// callers: refreshMineTarget, once the bot has arrived at a memory-sourced
+// known target without it ever turning visible, and Step's own dispatch-
+// result handling, the moment a movetoquiet dispatch toward one fails with
+// models.ErrGoalUnreachable - a structural fact that means the bot can
+// never arrive there in the first place, an even stronger case for giving
+// up than merely having arrived and found nothing. See mineKnownFromMemory's
+// own doc comment for why neither caller ever applies to a live-sighted
+// known target.
 func (e *Environment) rejectMineKnownMemory() {
 	if e.mineKnownMemoryRejected == nil {
 		e.mineKnownMemoryRejected = make(map[[3]int]bool)
@@ -2723,6 +2728,28 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 					if pos, found := e.mineRememberedSighting(e.cfg.MineTargetBlock); found {
 						e.rejectMineRememberedDirect(pos)
 					}
+				}
+				// A memory-sourced known target (mineKnownFromMemory) the
+				// pathfinder itself has just declared structurally
+				// unreachable (models.ErrGoalUnreachable - no walkable-or-
+				// mineable cell within its own goal radius, not a transient
+				// miss) can never satisfy arrivedAtMineKnown's own give-up
+				// condition either, since the bot will never actually
+				// arrive there to trigger it. Left alone, the exact same
+				// doomed dispatch repeats every step for the rest of the
+				// episode - functionally the same unbounded-retry problem
+				// the original ActionMineRemembered incident had, just
+				// surfacing through this goto-based fallback instead -
+				// found live, 2026-11-28: the same handful of memory-
+				// sourced positions re-dispatched and rejected identically
+				// for minutes at a time, still accounting for the bulk of
+				// mine_buried's truncations after the mineRememberedDirectUnreachable
+				// and stale-depth fixes. Give up immediately, the same way
+				// rejectMineKnownMemory already does for "arrived and found
+				// nothing" - "can never arrive" is an even stronger case for
+				// giving up right away, not a weaker one.
+				if dispatch.name == moveToActionName && e.mineKnownFromMemory && errors.Is(actionErr, models.ErrGoalUnreachable) {
+					e.rejectMineKnownMemory()
 				}
 			} else {
 				if e.consecutiveStepTimeouts > 0 {
