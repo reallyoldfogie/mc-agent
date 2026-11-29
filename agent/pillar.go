@@ -29,6 +29,16 @@ const (
 	pillarRiseTimeout      = 800 * time.Millisecond
 )
 
+// pillarSettleTolerance/pillarSettleTimeout bound how long PillarUp waits,
+// after placement is confirmed, for the bot's own Y to actually come back
+// down and rest on the new floor - found live, 2026-11-28: returning the
+// instant the block appears can catch the bot still mid-fall from the
+// jump's ~1.25-block peak, well above the expected settled Y of startY+1.
+const (
+	pillarSettleTolerance = 0.1
+	pillarSettleTimeout   = 800 * time.Millisecond
+)
+
 // PillarUp implements models.CommandAgent: the real Minecraft survival
 // technique for climbing straight up through solid rock with no existing
 // open path - mine the block directly overhead, jump, and place a block
@@ -76,6 +86,17 @@ func (a *agent) PillarUp(ctx context.Context, itemName string) error {
 		return fmt.Errorf("pillar up with %s: %w", itemName, err)
 	}
 
+	// SetManualJump only takes effect in PhysicsModeManual - the idle-
+	// mode tick loop never reads manualInputs at all, so without this the
+	// jump request is silently stored and never actually applied (found
+	// live, 2026-11-28: position didn't move by even a millimeter).
+	// Mirrors flight.go's own EnterManualMode/ExitManualMode bracketing
+	// around its own manual jump sequence exactly.
+	if err := a.EnterManualMode(); err != nil {
+		return fmt.Errorf("pillar up with %s: entering manual control: %w", itemName, err)
+	}
+	defer func() { _ = a.ExitManualMode() }()
+
 	if err := a.SetManualJump(true); err != nil {
 		return fmt.Errorf("pillar up with %s: starting jump: %w", itemName, err)
 	}
@@ -106,10 +127,45 @@ func (a *agent) PillarUp(ctx context.Context, itemName string) error {
 	// clicking the top face of the original ground beneath it - same
 	// support-face convention findSupportFace/supportFaceOrder already
 	// use for "support below target".
+	//
+	// Calls UseItemOnBlock directly here instead of going through
+	// placeAgainst (which re-confirms the equipped slot and retries on
+	// its own schedule) - found live, 2026-11-28: by the time
+	// placeAgainst's own equip-confirm round trip finished, the bot had
+	// already fallen back down and was standing in the target cell
+	// again, so the server correctly refused the placement every time.
+	// itemName is already equipped from before the jump; the window
+	// between "risen clear" and "fallen back" is real but short, so the
+	// placement packet needs to go out immediately, not after another
+	// round trip.
 	support := models.V3{X: bx, Y: by - 1, Z: bz}
 	target := models.V3{X: bx, Y: by, Z: bz}
-	if err := a.placeAgainst(ctx, itemName, want, support, models.FaceUp, target); err != nil {
-		return fmt.Errorf("pillar up with %s: %w", itemName, err)
+	before := a.InventoryCount(itemName)
+	if err := a.UseItemOnBlock(ctx, support.X, support.Y, support.Z, models.FaceUp, models.MainHand); err != nil {
+		return fmt.Errorf("pillar up with %s: placing: %w", itemName, err)
+	}
+	if !a.waitForPlacement(ctx, target, want, itemName, before) {
+		return fmt.Errorf("pillar up with %s: placed at (%v) but the block never appeared - the bot may have already fallen back onto the original ground before the placement registered", itemName, target)
+	}
+
+	// The block exists now, but the bot itself is typically still
+	// airborne - found live, 2026-11-28: PillarUp returned the instant
+	// placement was confirmed, which can be well before gravity finishes
+	// pulling the bot back down onto the new floor (caught mid-fall at
+	// Y+1.25, not yet settled at the expected Y+1). Wait for the bot's
+	// own Y to actually settle near one block above where it started
+	// before handing control back to the caller.
+	settled := false
+	settleDeadline := time.Now().Add(pillarSettleTimeout)
+	for time.Now().Before(settleDeadline) {
+		if p, _, _, ok := a.GetPosition(); ok && math.Abs(p.Y-(startY+1)) <= pillarSettleTolerance {
+			settled = true
+			break
+		}
+		time.Sleep(pillarRisePollInterval)
+	}
+	if !settled {
+		return fmt.Errorf("pillar up with %s: placed the new floor but never settled onto it", itemName)
 	}
 	return nil
 }
