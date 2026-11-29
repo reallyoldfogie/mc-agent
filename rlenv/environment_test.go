@@ -506,6 +506,56 @@ func TestResetClonesTheTemplateInsteadOfClearingWhenBothAreSet(t *testing.T) {
 // search volume with no ore ever possible). Radius 32/height 4(default)/
 // depth 8 is 65*65*13=54,925 blocks, over vanilla's 32,768-block /clone
 // cap in one call.
+// TestResetLiftsTheBotClearBeforeCloningOntoItsOwnStandingSpot is a
+// regression test for the suffocation bug found live, 2026-11-28/29
+// (see cloneArea's own pre-paste-lift doc comment): cloneArea runs
+// before resetAttempt's own teleport to the new origin, so without this
+// lift the bot is still standing wherever the *previous* episode left
+// it - almost always inside the exact volume about to be re-pasted,
+// since a bot's own working area/ResetOrigin is fixed across episodes.
+// Vanilla's /clone pastes blocks straight through a standing entity, so
+// this suffocated the bot ("death.attack.inWall") and triggered a
+// vanilla death + respawn to the world's default spawn point on 70 of
+// 73 deaths across one observed 13-hour, 16-bot window.
+func TestResetLiftsTheBotClearBeforeCloningOntoItsOwnStandingSpot(t *testing.T) {
+	// Started standing right in the middle of what's about to become the
+	// clone destination (origin (10,-60,5), radius 3) - exactly the
+	// "still there from the previous episode" case that suffocated a
+	// live bot.
+	agent := newFakeAgent(10, -60, 5)
+	origin := [3]float64{10, -60, 5}
+	template := [3]float64{0, -60, 5000}
+	cfg := testConfig()
+	cfg.ResetOrigin = &origin
+	cfg.CloneAreaFrom = &template
+	cfg.CloneAreaRadius = 3
+	cfg.CloneAreaDepth = 3
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	if len(agent.teleportCalls) < 2 {
+		t.Fatalf("teleportCalls = %v, want at least 2 (the pre-clone safety lift, then the real origin teleport)", agent.teleportCalls)
+	}
+	lift := agent.teleportCalls[0]
+	// defaultClearAreaHeight (CloneAreaHeight's own default, since it's
+	// unset here) is 4 - the clone's own destination top is sy+height =
+	// -60+4 = -56; the lift must clear it, not just reach it.
+	const cloneDestinationTop = -56
+	if lift.y <= cloneDestinationTop {
+		t.Fatalf("pre-clone lift Y = %v, want > %d (clear of the clone destination's own top)", lift.y, cloneDestinationTop)
+	}
+	if lift.x != 10 || lift.z != 5 {
+		t.Fatalf("pre-clone lift X/Z = (%v,%v), want unchanged at the bot's own (10,5) - only Y needs to clear the paste", lift.x, lift.z)
+	}
+
+	final := agent.teleportCalls[len(agent.teleportCalls)-1]
+	if final.x != 10 || final.y != -60 || final.z != 5 {
+		t.Fatalf("final teleport = %+v, want the configured origin (10,-60,5) unchanged", final)
+	}
+}
+
 func TestResetClonesInZBandsWhenTheFullBoxExceedsVanillasCloneLimit(t *testing.T) {
 	agent := newFakeAgent(0, 0, 0)
 	origin := [3]float64{10, -60, 5}

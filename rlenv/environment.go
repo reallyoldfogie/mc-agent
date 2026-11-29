@@ -3818,6 +3818,16 @@ func (e *Environment) clearArea(ctx context.Context) {
 // defaultCloneAreaDepth is Config.CloneAreaDepth's default.
 const defaultCloneAreaDepth = 3
 
+// cloneAreaLiftClearance is how far above the clone destination's own top
+// (sy+height) cloneArea's pre-paste safety lift teleports the bot - see
+// that lift's own doc comment for why it exists at all. A few blocks of
+// real margin, not just "one block above the highest possible paste":
+// TeleportTo's own doc comment notes the bot's tracked position can lag
+// the actual teleport briefly, and this only has to clear a /clone that
+// pastes blocks (not kill the bot from fall damage on the way back down,
+// which PillarUp-style single-block drops never risk here either).
+const cloneAreaLiftClearance = 5
+
 // vanillaCloneBlockLimit is vanilla's own /clone command cap - the same
 // 32,768-block ceiling CloneArea's own doc comment already documents for a
 // single call. A radius big enough to need this (mc-rsi-trainer,
@@ -3912,6 +3922,37 @@ func (e *Environment) cloneArea(ctx context.Context) {
 	// is ever computed from the bot's own, possibly-imprecise position.
 	o := *e.cfg.ResetOrigin
 	dx, dz := int(math.Floor(o[0])), int(math.Floor(o[2]))
+
+	// Lift the bot clear of the destination column's own Y-range
+	// (dy-depth..dy+height, identical every Reset since it's keyed off
+	// CloneAreaFrom's own fixed Y, not ResetOrigin's) before pasting onto
+	// it - resetAttempt calls cloneArea before teleporting the bot to its
+	// new origin (that teleport only resolves afterward, further down),
+	// so without this the bot is still standing wherever the *previous*
+	// episode left it - almost always inside this exact volume, since a
+	// bot's own working area/ResetOrigin is fixed across episodes.
+	// Vanilla's /clone pastes blocks straight through any entity
+	// standing in the destination, so cloning fresh solid terrain onto an
+	// occupied cell suffocates the bot ("death.attack.inWall") and
+	// triggers a vanilla death + respawn to the world's default spawn
+	// point, far from any working area. Found live, 2026-11-28/29: 70 of
+	// 73 deaths across one 13-hour, 16-bot window happened within 15
+	// seconds of this exact clone, and the resulting respawn can strand
+	// a bot off in the wrong terrain for many minutes (one observed
+	// instance: 23 minutes, stuck retrying a single pathfinding step
+	// near world spawn that was never reachable) before the *next*
+	// reset's own clone+teleport accidentally fixes it by relocating the
+	// bot again. X/Z stay wherever the bot already is - only Y needs to
+	// clear the paste, and every column in the destination radius shares
+	// the same fixed Y-range regardless of X/Z.
+	if resetAgent, ok := e.agent.(ResetAgent); ok {
+		if pos, _, _, posOk := e.agent.GetPosition(); posOk {
+			safeY := float64(sy + height + cloneAreaLiftClearance)
+			if err := resetAgent.TeleportTo(ctx, pos.X, safeY, pos.Z); err != nil {
+				log.Printf("rlenv: lifting clear of clone-area destination before cloning onto (%d,%d,%d): %v", dx, sy, dz, err)
+			}
+		}
+	}
 
 	for zOffset := -r; zOffset <= r; zOffset += bandSize {
 		zEnd := zOffset + bandSize - 1
