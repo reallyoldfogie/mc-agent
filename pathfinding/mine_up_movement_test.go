@@ -155,3 +155,105 @@ func TestGetPossibleMoves_UndiggableBlockOffersNoMineUpDiagonalRoute(t *testing.
 
 	require.False(t, hasMoveTo(moves, models.V3{X: 1, Y: 2, Z: 0}), "an undiggable destination cell must offer no route at all, got moves=%v", moves)
 }
+
+// TestGetPossibleMoves_OffersMineNeighborRoof is the fix for the
+// operator's own stated purpose (2026-11-28): test/clear the ceiling
+// above an already-safe adjacent column, so any falling hazard (gravel,
+// sand, lava) lands there instead of on the bot's own head. The adjacent
+// column (east) is already open at `from`'s own height - as it would be
+// right after an ordinary MineThrough step walked the bot there - with a
+// diggable ceiling one level up.
+func TestGetPossibleMoves_OffersMineNeighborRoof(t *testing.T) {
+	registry := mctesting.NewSimpleBlockRegistry()
+	stoneID := registry.GetStateID("minecraft:stone", nil)
+
+	world := mctesting.NewWorldBuilder(registry).
+		SetBlockDirect(1, 2, 0, stoneID). // neighbor's ceiling, one level up - diggable
+		Build()
+	shapeMgr := mctesting.NewMockShapeManager()
+	mv := pathfinding.NewMovementValidator(world, shapeMgr, nil)
+
+	from := models.V3{X: 0, Y: 1, Z: 0}
+	moves := mv.GetPossibleMoves(from, models.V3{}, nil)
+
+	landing := models.V3{X: 1, Y: 2, Z: 0}
+	move := findMove(moves, pathfinding.MineNeighborRoof, landing)
+	require.NotNil(t, move, "expected a MineNeighborRoof move to %v, got moves=%v", landing, moves)
+	require.Equal(t, []models.V3{landing}, move.MineTargets)
+	require.InDelta(t, 8.0+1.5*2.0, move.Cost, 0.001)
+}
+
+// TestGetPossibleMoves_OffersMineNeighborRoofWithoutGroundSupport directly
+// exercises the operator's own correction (2026-11-28): this move must
+// still be offered even when there's confirmed nothing to stand on once
+// the ceiling breaks (open air two levels up too) - the point is
+// testing/clearing what's overhead safely, not guaranteeing a landing.
+// Worst case the bot just falls back into the neighbor column, which was
+// already safe.
+func TestGetPossibleMoves_OffersMineNeighborRoofWithoutGroundSupport(t *testing.T) {
+	registry := mctesting.NewSimpleBlockRegistry()
+	stoneID := registry.GetStateID("minecraft:stone", nil)
+
+	world := mctesting.NewWorldBuilder(registry).
+		SetBlockDirect(1, 2, 0, stoneID). // neighbor's ceiling, one level up - diggable
+		// (1,3,0) deliberately left unset: open air, nothing to stand on
+		// even once (1,2,0) is cleared.
+		Build()
+	shapeMgr := mctesting.NewMockShapeManager()
+	mv := pathfinding.NewMovementValidator(world, shapeMgr, nil)
+
+	from := models.V3{X: 0, Y: 1, Z: 0}
+	moves := mv.GetPossibleMoves(from, models.V3{}, nil)
+
+	landing := models.V3{X: 1, Y: 2, Z: 0}
+	require.NotNil(t, findMove(moves, pathfinding.MineNeighborRoof, landing),
+		"MineNeighborRoof must be offered even without confirmed ground support at the landing cell, got moves=%v", moves)
+}
+
+// TestGetPossibleMoves_DoesNotOfferMineNeighborRoofThroughAWall confirms
+// the precondition that actually makes this move apply: the adjacent
+// column must already be open at the bot's current height (as it would
+// be right after walking there via MineThrough) - a bot that's never
+// actually been next to that column shouldn't get offered a move that
+// assumes it's standing there already.
+func TestGetPossibleMoves_DoesNotOfferMineNeighborRoofThroughAWall(t *testing.T) {
+	registry := mctesting.NewSimpleBlockRegistry()
+	stoneID := registry.GetStateID("minecraft:stone", nil)
+
+	world := mctesting.NewWorldBuilder(registry).
+		SetBlockDirect(1, 1, 0, stoneID). // solid wall at the bot's own height, east - never cleared
+		SetBlockDirect(1, 2, 0, stoneID). // would otherwise be a diggable ceiling
+		Build()
+	shapeMgr := mctesting.NewMockShapeManager()
+	mv := pathfinding.NewMovementValidator(world, shapeMgr, nil)
+
+	from := models.V3{X: 0, Y: 1, Z: 0}
+	moves := mv.GetPossibleMoves(from, models.V3{}, nil)
+
+	for _, m := range moves {
+		require.NotEqual(t, pathfinding.MineNeighborRoof, m.Movement, "MineNeighborRoof must not be offered through a solid, uncleared wall: %v", m)
+	}
+}
+
+// TestGetPossibleMoves_DoesNotOfferMineNeighborRoofWhenAlreadyOpen
+// confirms MineNeighborRoof, like every other Mine* move, is only offered
+// when there's actually something to mine - never redundantly when the
+// neighbor's ceiling is already open too (nothing left here for it to
+// test/clear).
+func TestGetPossibleMoves_DoesNotOfferMineNeighborRoofWhenAlreadyOpen(t *testing.T) {
+	registry := mctesting.NewSimpleBlockRegistry()
+
+	// Everything left unset: the neighbor is open at from's height (this
+	// move's own precondition) AND its ceiling is already open too -
+	// nothing anywhere for this move to mine.
+	world := mctesting.NewWorldBuilder(registry).Build()
+	shapeMgr := mctesting.NewMockShapeManager()
+	mv := pathfinding.NewMovementValidator(world, shapeMgr, nil)
+
+	from := models.V3{X: 0, Y: 1, Z: 0}
+	moves := mv.GetPossibleMoves(from, models.V3{}, nil)
+
+	for _, m := range moves {
+		require.NotEqual(t, pathfinding.MineNeighborRoof, m.Movement, "MineNeighborRoof must not be offered when the neighbor's ceiling is already open: %v", m)
+	}
+}

@@ -50,6 +50,7 @@ const (
 	MineDownDiagonal    = models.MineDownDiagonal
 	MineNeighborFloor   = models.MineNeighborFloor
 	MineUpDiagonal      = models.MineUpDiagonal
+	MineNeighborRoof    = models.MineNeighborRoof
 )
 
 // PathStep is an alias to models.PathStep for backward compatibility.

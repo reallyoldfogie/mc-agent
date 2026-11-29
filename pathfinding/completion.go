@@ -77,12 +77,16 @@ func IsComplete(currentPos models.V3, targetStep PathStep) bool {
 		insideZ := deltaPos.Z >= -1.1 && deltaPos.Z <= 0.1
 		return insideX && insideZ && deltaPos.Y >= -0.05
 
-	case AscendJump, DiagonalAscend, MineUpDiagonal:
+	case AscendJump, DiagonalAscend, MineUpDiagonal, MineNeighborRoof:
 		// Jump up one block (straight or diagonal) onto a platform.
-		// MineUpDiagonal (2026-11-28) only ever reaches here once its own
-		// obstruction is cleared (isMineActionStep), at which point the
-		// landing is geometrically identical to an ordinary AscendJump, so
-		// the same completion check applies unchanged. Also in the input
+		// MineUpDiagonal/MineNeighborRoof (2026-11-28) only ever reach
+		// here once their own obstruction is cleared (isMineActionStep),
+		// at which point the landing is geometrically identical to an
+		// ordinary AscendJump, so the same completion check applies
+		// unchanged - MineNeighborRoof has no ground-support guarantee,
+		// so it may never actually register complete here and instead
+		// fall back into the neighbor column, which is fine: that's
+		// still a safe, already-confirmed-open spot. Also in the input
 		// generator's block-centering list
 		// (same reasoning as the Descend/MineDown/MineNeighborFloor case
 		// above - these get a centered steering target too), but

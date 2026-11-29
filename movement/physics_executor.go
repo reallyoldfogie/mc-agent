@@ -1786,14 +1786,18 @@ func isVehicleActionStep(m pathfinding.MovementType) bool {
 // not by isVehicleActionStep's switch/stuck-detection path: unlike a
 // vehicle action, a mine step still needs an ordinary walk/jump/fall into
 // Position once its obstruction is cleared, so it can't just be dispatched
-// to a single handler and left alone. MineUpDiagonal (2026-11-28) follows
-// this same shape exactly - clear the targets, then walk/jump into
-// Position like any other step - unlike pillaring (mine, jump, place a
-// block underfoot, repeat), which isn't one of these at all since it
-// needs a block PLACED, not just removed, and isn't implemented yet.
+// to a single handler and left alone. MineUpDiagonal/MineNeighborRoof
+// (2026-11-28) follow this same shape exactly - clear the targets, then
+// walk/jump into Position like any other step (MineNeighborRoof's own
+// jump may simply not complete and fall back into the neighbor column
+// instead, which ordinary stuck-detection/repath recovery already
+// handles, same as any other failed jump) - unlike pillaring (mine, jump,
+// place a block underfoot, repeat), which isn't one of these at all
+// since it needs a block PLACED, not just removed, and isn't implemented
+// yet.
 func isMineActionStep(m pathfinding.MovementType) bool {
 	return m == pathfinding.MineThrough || m == pathfinding.MineDown || m == pathfinding.MineDownDiagonal || m == pathfinding.MineNeighborFloor ||
-		m == pathfinding.MineUpDiagonal
+		m == pathfinding.MineUpDiagonal || m == pathfinding.MineNeighborRoof
 }
 
 // mineStallTraceBlockState reports this bot's own CLIENT-SIDE belief

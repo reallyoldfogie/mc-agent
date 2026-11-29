@@ -1524,6 +1524,60 @@ func (mv *MovementValidator) tryMineUpDiagonal(from models.V3, dx, dz float64) (
 	}, true
 }
 
+// tryMineNeighborRoof checks whether MineNeighborRoof can offer a route
+// into the ceiling of an adjacent column that's already walkable at
+// `from`'s own height - typically the column the bot just entered via an
+// ordinary MineThrough step, but checked directly against world state,
+// not path history (same reasoning as tryMineNeighborFloor's own colA
+// check). Unlike every other move in this file, this is NOT about
+// guaranteeing progress: it's a reach-around safety behavior (operator
+// design, 2026-11-28) - breaking the ceiling one column over from where
+// the bot actually stands means any unstable material that falls
+// (gravel, sand, lava) lands in the neighbor's airspace, not on the
+// bot's own head, the same "never the block you'd be standing under"
+// property MineDownDiagonal/MineNeighborFloor already give falling
+// hazards below.
+//
+// Checks only colA's own feet cell (isBlockPassable), not the full
+// feet+head isPositionPassable tryMineNeighborFloor's own colA check
+// uses - colA's head cell IS the roof this move exists to test/mine, so
+// requiring it already passable as an entry precondition would make the
+// move inapplicable in exactly the case it's needed (found live writing
+// this: with isPositionPassable, a solid roof always failed the
+// precondition before mineObstructionAt ever got a chance to see it).
+//
+// Deliberately has NO hasGroundSupport check (operator direction,
+// 2026-11-28) - if nothing turns out to be standable at the newly-opened
+// cell, the bot just drops back into the neighbor column it was already
+// safely standing next to (colA, confirmed passable at its own feet
+// level), never somewhere new or dangerous, so there's nothing to
+// decline over. See MineUpDiagonal for the move that actually guarantees
+// a landing, when progress (not just testing what's overhead) is the
+// point.
+func (mv *MovementValidator) tryMineNeighborRoof(from models.V3, dx, dz float64) (PathStep, bool) {
+	colA := from.Add(models.V3{X: dx, Y: 0, Z: dz})
+	// Only the feet cell, not isPositionPassable's usual feet+head check -
+	// colA's head cell IS the roof this move exists to test/mine, so
+	// requiring it already passable as a precondition would make this
+	// move inapplicable exactly when it's needed.
+	if !mv.isBlockPassable(colA) {
+		return PathStep{}, false
+	}
+
+	roof := colA.Add(models.V3{X: 0, Y: 1, Z: 0})
+	hardness, blocked := mv.mineObstructionAt(roof)
+	if !blocked {
+		return PathStep{}, false // nothing to mine - an ordinary AscendJump/AscendStairs already covers this
+	}
+
+	return PathStep{
+		Position:    roof,
+		Movement:    MineNeighborRoof,
+		Cost:        mineMoveCost(hardness),
+		MineTargets: []models.V3{roof},
+	}, true
+}
+
 // GetPossibleMoves returns all valid moves from a given position
 // Optionally filters moves based on goal to reduce search space (pass zero models.V3 to disable filtering)
 func (mv *MovementValidator) GetPossibleMoves(from models.V3, goal models.V3, prune *MovePruneConfig) []PathStep {
@@ -1576,11 +1630,21 @@ func (mv *MovementValidator) GetPossibleMoves(from models.V3, goal models.V3, pr
 					Movement: AscendJump,
 					Cost:     AscendJump.BaseCost(),
 				})
-			} else if step, ok := mv.tryMineUpDiagonal(from, dir.dx, dir.dz); ok {
+			} else {
 				// Neither an ordinary stair-walk nor a plain jump works -
 				// try digging a diagonal staircase up instead (operator
-				// design, 2026-11-28).
-				moves = append(moves, step)
+				// design, 2026-11-28), and, independently, breaking into
+				// an already-walkable neighbor's ceiling as a safer way
+				// to test/clear what's overhead (costs nothing extra to
+				// try when it doesn't apply, same reasoning
+				// MineNeighborFloor's own unconditional check already
+				// uses below).
+				if step, ok := mv.tryMineUpDiagonal(from, dir.dx, dir.dz); ok {
+					moves = append(moves, step)
+				}
+				if step, ok := mv.tryMineNeighborRoof(from, dir.dx, dir.dz); ok {
+					moves = append(moves, step)
+				}
 			}
 		}
 

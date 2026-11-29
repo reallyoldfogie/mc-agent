@@ -53,7 +53,7 @@ func (ig *DefaultInputGenerator) GenerateInputs(
 	switch targetStep.Movement {
 	case AscendJump, DiagonalAscend, JumpToClimb, Jump2ToClimb,
 		Descend, MineDown, MineDownDiagonal, MineNeighborFloor,
-		MineUpDiagonal,
+		MineUpDiagonal, MineNeighborRoof,
 		Drop2North, Drop2South, Drop2East, Drop2West:
 		// These movements need precise landing - aim for block center.
 		// Without this, a Descend/MineDown{,Diagonal} step whose raw target
@@ -181,13 +181,16 @@ func (ig *DefaultInputGenerator) GenerateInputs(
 		// Walk normally and let the physics handle the stair step
 		// No special logic needed - default inputs work
 
-	case AscendJump, DiagonalAscend, MineUpDiagonal:
-		// Jump up one block onto a platform - MineUpDiagonal only ever
-		// reaches here once its own obstruction is cleared (see
+	case AscendJump, DiagonalAscend, MineUpDiagonal, MineNeighborRoof:
+		// Jump up one block onto a platform - MineUpDiagonal/MineNeighborRoof
+		// only ever reach here once their own obstruction is cleared (see
 		// isMineActionStep in movement/physics_executor.go), at which point
 		// the displacement is geometrically identical to an ordinary
 		// AscendJump (one block up, one cardinal direction over), so the
-		// same jump-timing logic applies unchanged.
+		// same jump-timing logic applies unchanged - MineNeighborRoof has
+		// no ground-support guarantee, so the jump may simply not find
+		// anywhere to land and fall back, same as any other failed jump
+		// physics already handles.
 		dist2 := math.Sqrt(deltaPos.X*deltaPos.X + deltaPos.Z*deltaPos.Z)
 
 		// Jump when we're close to the target and ABOVE us
@@ -428,7 +431,7 @@ func (ig *DefaultInputGenerator) EstimateTicksRequired(
 		// Just horizontal distance, no jump time needed
 		return int(dist / 0.20)
 
-	case AscendJump, DiagonalAscend, MineUpDiagonal:
+	case AscendJump, DiagonalAscend, MineUpDiagonal, MineNeighborRoof:
 		// Jump up takes ~10 ticks (0.5 seconds)
 		// Plus horizontal travel time
 		horizontalDist := math.Sqrt(

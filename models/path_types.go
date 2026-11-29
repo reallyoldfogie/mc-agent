@@ -117,6 +117,27 @@ const (
 	// 2026-11-28) - see pathfinding.tryMineUpDiagonal's own doc comment
 	// for the exact three cells and why each is independently optional.
 	MineUpDiagonal
+	// MineNeighborRoof breaks into the ceiling of an adjacent column
+	// that's already walkable at the bot's current height (typically the
+	// column it just entered via an ordinary MineThrough step) - not to
+	// guarantee progress up (see MineUpDiagonal for that), but to let the
+	// bot test/clear what's directly overhead from a reach-around, safer
+	// angle: any unstable material that falls when the ceiling breaks
+	// (gravel, sand, lava) lands in the neighbor's airspace, not on the
+	// bot's own head, the same "never the block you'd be standing under"
+	// reasoning MineDownDiagonal/MineNeighborFloor already apply to
+	// falling hazards below. Deliberately has no ground-support
+	// requirement at all (operator direction, 2026-11-28) - unlike every
+	// other move in this list, landing isn't the point: if nothing's
+	// there to stand on once the ceiling's broken, the bot just drops
+	// back into the neighbor column it was already safely standing next
+	// to, not somewhere new or dangerous. Doesn't by itself address lava
+	// spreading sideways back toward the bot after it breaks through
+	// (that needs the neighbor's own floor mined too, so lava drains
+	// down instead of pooling at the shared height) - a further
+	// refinement, not implemented yet. See pathfinding.tryMineNeighborRoof's
+	// own doc comment.
+	MineNeighborRoof
 )
 
 // String returns the name of the movement type.
@@ -210,6 +231,8 @@ func (mt MovementType) String() string {
 		return "MineNeighborFloor"
 	case MineUpDiagonal:
 		return "MineUpDiagonal"
+	case MineNeighborRoof:
+		return "MineNeighborRoof"
 	default:
 		return "Unknown"
 	}
@@ -294,7 +317,7 @@ func (mt MovementType) BaseCost() float64 {
 		return 0.60
 	case VehicleFly3D:
 		return 0.4
-	case MineThrough, MineDown, MineDownDiagonal, MineNeighborFloor, MineUpDiagonal:
+	case MineThrough, MineDown, MineDownDiagonal, MineNeighborFloor, MineUpDiagonal, MineNeighborRoof:
 		// Representative only - pathfinding.mineMoveCost computes the real,
 		// hardness-scaled per-step cost at generation time (same pattern
 		// Jump2's "+0.5" variant already uses above). This flat value is a
@@ -323,9 +346,11 @@ type PathStep struct {
 	// (1-3 entries: the landing cell plus whichever headroom cells needed
 	// clearing), MineNeighborFloor (1-2 entries: the adjacent column's
 	// floor cell, plus one more level beneath it if that also needed
-	// clearing - see pathfinding.tryMineNeighborFloor), and MineUpDiagonal
+	// clearing - see pathfinding.tryMineNeighborFloor), MineUpDiagonal
 	// (0-3 entries: the headroom cell above `from`, the destination's
-	// head, and the destination's feet - see pathfinding.tryMineUpDiagonal).
+	// head, and the destination's feet - see pathfinding.tryMineUpDiagonal),
+	// and MineNeighborRoof (always exactly 1: the adjacent column's
+	// ceiling cell, Position itself - see pathfinding.tryMineNeighborRoof).
 	// nil/empty for every other movement type.
 	MineTargets []V3
 }
