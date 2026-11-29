@@ -1741,6 +1741,62 @@ func (Place) Execute(ctx context.Context, agent models.CommandAgent, args []stri
 	return completion, nil
 }
 
+// pillarUpErrorChatMu/pillarUpErrorChatLast rate-limit "Pillar up error"
+// chat lines the same way placeErrorChatMu/placeErrorChatLast already do
+// for Place - a separate cooldown, not shared with Place's, so a burst of
+// one command's errors can't suppress a genuine report from the other.
+var (
+	pillarUpErrorChatMu   sync.Mutex
+	pillarUpErrorChatLast time.Time
+)
+
+const pillarUpErrorChatEvery = 5 * time.Second
+
+func pillarUpErrorChatAllowed(now time.Time) bool {
+	pillarUpErrorChatMu.Lock()
+	defer pillarUpErrorChatMu.Unlock()
+	if now.Sub(pillarUpErrorChatLast) < pillarUpErrorChatEvery {
+		return false
+	}
+	pillarUpErrorChatLast = now
+	return true
+}
+
+// PillarUp climbs one block straight up through solid rock with no
+// existing open path (models.CommandAgent.PillarUp) - mine the block
+// overhead, jump, and place itemName into the cell just vacated before
+// falling back into it. Not wired into rlenv's RL action space (see
+// docs/plans/PILLAR_JUMP_PLAN.md) - changing the action count there would
+// break compatibility with an already-trained policy's checkpoint, a much
+// bigger decision than adding a chat-dispatchable command. One level per
+// call; a caller wanting to climb further issues this again.
+type PillarUp struct{}
+
+func (PillarUp) Name() string  { return "pillarup" }
+func (PillarUp) Usage() string { return "pillarUp <itemName>" }
+func (PillarUp) Execute(ctx context.Context, agent models.CommandAgent, args []string) (models.Completion, error) {
+	if len(args) != 1 {
+		_ = agent.SendChat("Usage: pillarUp <itemName>")
+		return models.Done(nil), nil
+	}
+	itemName := args[0]
+	completion, resolve := models.NewCompletion()
+	go func() {
+		err := agent.PillarUp(ctx, itemName)
+		if err != nil {
+			// Same reasoning as Place's own rate limit: a failure that
+			// recurs every retry must not flood chat.
+			if pillarUpErrorChatAllowed(time.Now()) {
+				_ = agent.SendChat("Pillar up error: " + err.Error())
+			}
+		} else {
+			_ = agent.SendChat(fmt.Sprintf("Pillared up with %s", itemName))
+		}
+		resolve(err)
+	}()
+	return completion, nil
+}
+
 // buildStructureSummaryMaxFailures bounds how many individual failures
 // BuildStructure lists in its chat summary - full detail for every failure
 // in a large build would risk the same chat-spam problem

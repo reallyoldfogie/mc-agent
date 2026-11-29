@@ -64,6 +64,7 @@ func RegisterDefaults(reg models.ActionRegistry[models.CommandAgent]) {
 	reg.Register(KillCreeperForGunpowder{})
 	reg.Register(Craft{})
 	reg.Register(Place{})
+	reg.Register(PillarUp{})
 	reg.Register(BuildStructure{})
 	reg.Register(MaterialList{})
 	reg.Register(CraftPlan{})

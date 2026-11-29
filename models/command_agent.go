@@ -147,6 +147,19 @@ type CommandAgent interface {
 	// docs/STRUCTURE_LOADER.md.
 	PlaceBlockAt(ctx context.Context, pos V3, itemName string) error
 
+	// PillarUp climbs one block straight up through solid rock with no
+	// existing open path - the real survival technique: mine the block
+	// directly overhead, jump, and place itemName into the cell just
+	// vacated before falling back into it, net +1 Y with a brand-new
+	// floor where there wasn't one. One level per call, the same
+	// single-step-at-a-time shape MineBlockAt's own pathfinder-level
+	// mining moves use - a caller wanting to climb further calls this
+	// again. Requires itemName already in the inventory; returns an
+	// error (consuming nothing) if not. See docs/plans/PILLAR_JUMP_PLAN.md
+	// for why this is a standalone capability rather than a PathFinder
+	// MovementType like MineUpDiagonal/MineNeighborRoof.
+	PillarUp(ctx context.Context, itemName string) error
+
 	// UsePortal walks to the nearest nether_portal/end_portal/end_gateway
 	// block within maxDistance blocks (0 uses a sensible default) and waits
 	// for the dimension transfer to actually complete (a ClientboundRespawn

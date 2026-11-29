@@ -1733,6 +1733,22 @@ func (f *fakeAgent) PlaceBlockAt(_ context.Context, pos models.V3, itemName stri
 	return nil
 }
 
+// PillarUp implements models.CommandAgent: no test currently exercises
+// pillar-jumping specifically, so this is a minimal simulation - consume
+// one itemName from the same chainInv map PlaceBlockAt already uses, and
+// move the fake straight up by one block on success, mirroring the real
+// agent/pillar.go implementation's own net effect.
+func (f *fakeAgent) PillarUp(_ context.Context, itemName string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.chainInv == nil || f.chainInv[itemName] == 0 {
+		return errors.New("none in the inventory")
+	}
+	f.chainInv[itemName]--
+	f.y++
+	return nil
+}
+
 // BuildStructure makes fakeAgent satisfy models.CommandAgent's
 // BuildStructure. No test currently exercises it (nothing in rlenv drives
 // structure loading), so this is a minimal stub - not a fake file loader -
