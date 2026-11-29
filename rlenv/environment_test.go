@@ -75,8 +75,8 @@ func TestObservationSizeAndActionSpace(t *testing.T) {
 	// full layout. This exact value is also what makes cmd/rl-train's
 	// EnvironmentID ("mc-agent-rlenv:actions=%d:obs=%d") automatically
 	// reject an old checkpoint trained against a shorter observation.
-	if got := env.ObservationSize(); got != 94 {
-		t.Fatalf("ObservationSize() = %d, want 94", got)
+	if got := env.ObservationSize(); got != 96 {
+		t.Fatalf("ObservationSize() = %d, want 96", got)
 	}
 	if got := env.ActionSpace(); got != rlenv.NumActions {
 		t.Fatalf("ActionSpace() = %d, want %d", got, rlenv.NumActions)
@@ -91,8 +91,8 @@ func TestResetCapturesOriginAndPosesTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reset: %v", err)
 	}
-	if len(obs.Values) != 94 {
-		t.Fatalf("len(obs.Values) = %d, want 94 (see TestObservationSizeAndActionSpace's own comment)", len(obs.Values))
+	if len(obs.Values) != 96 {
+		t.Fatalf("len(obs.Values) = %d, want 96 (see TestObservationSizeAndActionSpace's own comment)", len(obs.Values))
 	}
 	if dx := obs.Values[0]; dx != 5 {
 		t.Fatalf("dx = %v, want 5 (target offset)", dx)

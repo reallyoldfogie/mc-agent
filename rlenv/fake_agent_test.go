@@ -283,6 +283,14 @@ type fakeAgent struct {
 	placeTargetName string
 	placeHeldCount  int
 
+	// PillarUp simulation (docs/plans/PILLAR_JUMP_PLAN.md's Option B): a
+	// single target item, pillarUpTargetName, with held count
+	// pillarUpHeldCount — PillarUp decrements it by one and raises y by
+	// one on a successful call, mirroring placeTargetName/placeHeldCount's
+	// exact shape (its own "chainInv wins if set" precedence too).
+	pillarUpTargetName string
+	pillarUpHeldCount  int
+
 	// World-memory retrieval simulation
 	// (docs/plans/PERSISTENT_WORLD_MEMORY_PLAN.md): mineRememberedBlockName/
 	// mineRememberedFound control MineRememberedBlock's result; a
@@ -444,6 +452,14 @@ func (f *fakeAgent) setPlaceTarget(itemName string, count int) {
 	f.mu.Lock()
 	f.placeTargetName = itemName
 	f.placeHeldCount = count
+	f.mu.Unlock()
+}
+
+// setPillarUpTarget mirrors setPlaceTarget's exact shape, for PillarUp.
+func (f *fakeAgent) setPillarUpTarget(itemName string, count int) {
+	f.mu.Lock()
+	f.pillarUpTargetName = itemName
+	f.pillarUpHeldCount = count
 	f.mu.Unlock()
 }
 
@@ -1260,6 +1276,9 @@ func (f *fakeAgent) InventoryCount(itemName string) int {
 	if f.placeTargetName != "" && itemName == f.placeTargetName {
 		return f.placeHeldCount
 	}
+	if f.pillarUpTargetName != "" && itemName == f.pillarUpTargetName {
+		return f.pillarUpHeldCount
+	}
 	if f.mineRememberedBlockName != "" && itemName == f.mineRememberedBlockName {
 		return f.mineTargetHeldCount
 	}
@@ -1741,10 +1760,18 @@ func (f *fakeAgent) PlaceBlockAt(_ context.Context, pos models.V3, itemName stri
 func (f *fakeAgent) PillarUp(_ context.Context, itemName string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.chainInv == nil || f.chainInv[itemName] == 0 {
+	if f.chainInv != nil {
+		if f.chainInv[itemName] == 0 {
+			return errors.New("none in the inventory")
+		}
+		f.chainInv[itemName]--
+		f.y++
+		return nil
+	}
+	if f.pillarUpTargetName == "" || itemName != f.pillarUpTargetName || f.pillarUpHeldCount == 0 {
 		return errors.New("none in the inventory")
 	}
-	f.chainInv[itemName]--
+	f.pillarUpHeldCount--
 	f.y++
 	return nil
 }

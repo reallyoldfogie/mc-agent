@@ -312,6 +312,27 @@ type Config struct {
 	// agent doesn't implement IngredientMemoryAgent.
 	UsePlaceIngredientMemory bool
 
+	// PillarUpTargetItem, if set, is the item name (e.g. "minecraft:dirt")
+	// ActionPillarUp places into the cell it just vacated — enables
+	// ActionPillarUp, following EquipTargetItem's exact "environment poses
+	// the task" pattern. Unlike every other *TargetItem field, this isn't a
+	// dedicated episode's sole goal: agent.PillarUp (docs/plans/
+	// PILLAR_JUMP_PLAN.md's Option B) exists specifically as a general-
+	// purpose vertical-stuck-recovery move usable *during* another task
+	// (mine_buried/chain_mine most of all — see that plan doc's own
+	// motivating incident, a bot that fell into an old mined-out hole with
+	// no way back up). So unlike ActionCraft/ActionEquip/ActionPlace/etc.,
+	// a successful pillar does NOT end the episode or carry its own reward
+	// bonus (see action.go's resolveDispatch/actionLegal and reward.go's
+	// own note on why) — the Y gain it produces is already captured by
+	// whatever generic distance/depth reward term this episode's actual
+	// task already pays for moving toward its goal, the same way
+	// ActionGoToTarget's own movement is never separately rewarded beyond
+	// that delta. Empty (the default) means this Environment instance
+	// doesn't pose a pillar-up task: the action becomes a safe no-op via
+	// actionLegal, same as every unconfigured *TargetItem action.
+	PillarUpTargetItem string
+
 	// FlyTargetOffset is added to the bot's position at Reset to produce
 	// this episode's elytra-flight target (Environment.flyTargetX/Y/Z) —
 	// the flight-task analogue of TargetOffset, but a genuine 3D offset
@@ -939,6 +960,9 @@ type TaskOverride struct {
 
 	// PlaceTargetItem is Config.PlaceTargetItem for this episode.
 	PlaceTargetItem string
+
+	// PillarUpTargetItem is Config.PillarUpTargetItem for this episode.
+	PillarUpTargetItem string
 
 	// FlyTargetOffset is Config.FlyTargetOffset for this episode.
 	FlyTargetOffset [3]float64

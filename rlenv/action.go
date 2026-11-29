@@ -308,8 +308,21 @@ const (
 	// computes. Rewarded via reward.go's fetchRememberedRewardBonus.
 	ActionFetchRemembered
 
+	// ActionPillarUp dispatches "pillarup <Config.PillarUpTargetItem>" —
+	// mc-agent's own PillarUp action (actions/commands.go), which mines
+	// the block directly overhead, jumps, and places a held block into the
+	// cell just vacated before falling back into it: net +1 Y with solid
+	// ground where there wasn't one, the real Minecraft pillar-jumping
+	// technique. Unlike every other *TargetItem action above, this isn't a
+	// standalone episode goal — see Config.PillarUpTargetItem's own doc
+	// comment for why resolveDispatch's case below carries no reward
+	// bonus and never ends the episode. A safe no-op (like an unconfigured
+	// ActionEquip) when Config.PillarUpTargetItem is unset or none of it
+	// is currently held (docs/plans/PILLAR_JUMP_PLAN.md's Option B).
+	ActionPillarUp
+
 	// NumActions is this environment's ActionSpace().
-	NumActions = int(ActionFetchRemembered) + 1
+	NumActions = int(ActionPillarUp) + 1
 )
 
 // actionNames is ActionName's lookup table, colocated with the const block
@@ -348,6 +361,7 @@ var actionNames = map[rl.Action]string{
 	ActionLightPortal:             "light_portal",
 	ActionMineRemembered:          "mine_remembered",
 	ActionFetchRemembered:         "fetch_remembered",
+	ActionPillarUp:                "pillar_up",
 }
 
 // ActionName is the stable, short label for action (e.g. for a Prometheus
@@ -398,6 +412,7 @@ const (
 	lightPortalActionName             = "lightportal"
 	mineRememberedActionName          = "mineremembered"
 	fetchRememberedActionName         = "fetchremembered"
+	pillarUpActionName                = "pillarup"
 )
 
 // actionDispatch describes what Step should send through the
@@ -590,6 +605,11 @@ func (e *Environment) resolveDispatch(action rl.Action) (dispatch actionDispatch
 			return actionDispatch{}, false, nil
 		}
 		return actionDispatch{name: fetchRememberedActionName, args: []string{e.cfg.PlaceTargetItem}}, true, nil
+	case ActionPillarUp:
+		if !e.actionLegal(ActionPillarUp) {
+			return actionDispatch{}, false, nil
+		}
+		return actionDispatch{name: pillarUpActionName, args: []string{e.cfg.PillarUpTargetItem}}, true, nil
 	default:
 		return actionDispatch{}, false, fmt.Errorf("rlenv: action %d out of range [0, %d)", action, NumActions)
 	}
@@ -703,6 +723,16 @@ func (e *Environment) actionLegal(action rl.Action) bool {
 		return e.cfg.ChainStage == 0 && e.cfg.MineTargetBlock != "" && !e.mineVisible && e.mineRememberedCandidateExists
 	case ActionFetchRemembered:
 		return e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "" && e.placeIngredientValid
+	case ActionPillarUp:
+		// Gated on actually holding the item, the same masking-efficiency
+		// reasoning placeStandaloneReady's own gate uses — see
+		// Config.PillarUpTargetItem's own doc comment for why this has no
+		// "is this actually useful right now" condition beyond that
+		// (deliberately not restricted to only being legal while stuck/
+		// underground - the policy learns when it's worth spending the
+		// item from the generic distance/depth reward already in play,
+		// not from a hand-coded "is this a good moment" heuristic here).
+		return e.cfg.PillarUpTargetItem != "" && e.agent.InventoryCount(e.cfg.PillarUpTargetItem) > 0
 	default:
 		return false
 	}

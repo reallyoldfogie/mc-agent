@@ -427,7 +427,27 @@ import "github.com/reallyoldfogie/cRL-go/pkg/rl"
 // Config.UseCraftIngredientMemory/UsePlaceIngredientMemory both default to
 // false. See docs/plans/PERSISTENT_WORLD_MEMORY_PLAN.md's "Observation
 // integration."
-const observationSize = 94
+//
+//	index 94: pillarUpReady — 1.0 if Config.PillarUpTargetItem is set and
+//	          currently held (see LiveAgent.InventoryCount), 0.0
+//	          otherwise. Plays the same "is this attemptable right now"
+//	          role that placeReady/equipReady play for their own tasks —
+//	          no position to encode, since the item is used from wherever
+//	          it sits in inventory. Unlike placeReady/equipReady, there is
+//	          deliberately no paired reward bonus — see
+//	          Config.PillarUpTargetItem's own doc comment (task.go) for why.
+//	index 95: goalPillarUpActive — 1.0 if ActionPillarUp is legal this
+//	          episode (Config.PillarUpTargetItem set), 0.0 otherwise. Same
+//	          active-vs-ready distinction as goalPlaceStandaloneActive
+//	          (index 57) has against placeReady (index 56).
+//
+// Indices 94-95 are new relative to the 94-length observation every
+// currently-checkpointed policy was trained against — no exception from
+// this length's own rule, and (same as 86-93 above) additionally zero for
+// every existing config even after upgrading, since
+// Config.PillarUpTargetItem defaults to empty. See
+// docs/plans/PILLAR_JUMP_PLAN.md.
+const observationSize = 96
 
 // NormalizedObservation's scales (Config.NormalizeObservation): every feature
 // divided by the largest magnitude it normally takes, so they all land near
@@ -449,7 +469,7 @@ const (
 // 14-16). yaw/pitch are float64 to match models.Position.GetPosition's
 // return type; every feature in Values is float32 regardless
 // (rl.Observation's contract).
-func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool) rl.Observation {
+func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool) rl.Observation {
 	known := float32(0)
 	if healthKnown {
 		known = 1
@@ -616,6 +636,8 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 				placeIngredientDy / obsDistanceScale,
 				placeIngredientDz / obsDistanceScale,
 				placeIngredientValid,
+				boolToFloat32(pillarUpReady),
+				boolToFloat32(pillarUpActive),
 			},
 		}
 	}
@@ -715,6 +737,8 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 			placeIngredientDy,
 			placeIngredientDz,
 			placeIngredientValid,
+			boolToFloat32(pillarUpReady),
+			boolToFloat32(pillarUpActive),
 		},
 	}
 }
