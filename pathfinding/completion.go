@@ -77,19 +77,24 @@ func IsComplete(currentPos models.V3, targetStep PathStep) bool {
 		insideZ := deltaPos.Z >= -1.1 && deltaPos.Z <= 0.1
 		return insideX && insideZ && deltaPos.Y >= -0.05
 
-	case AscendJump, DiagonalAscend:
-		// Jump up one block (straight or diagonal) onto a platform. Also
-		// in the input generator's block-centering list (same reasoning
-		// as the Descend/MineDown/MineNeighborFloor case above - these
-		// get a centered steering target too), but previously had no
-		// dedicated case here at all and fell through to the tight
-		// default (0.18 horizontal) checked against the raw corner -
-		// the same mismatch that caused MineNeighborFloor's live stuck
-		// loop, just never observed for a jump: forward momentum from the
-		// jump itself tends to carry the bot past the center toward (or
-		// beyond) the corner before it needs to register as complete, so
-		// this was a latent inconsistency rather than a confirmed one.
-		// Same inside-cell check as above rather than a tight radius.
+	case AscendJump, DiagonalAscend, MineUpDiagonal:
+		// Jump up one block (straight or diagonal) onto a platform.
+		// MineUpDiagonal (2026-11-28) only ever reaches here once its own
+		// obstruction is cleared (isMineActionStep), at which point the
+		// landing is geometrically identical to an ordinary AscendJump, so
+		// the same completion check applies unchanged. Also in the input
+		// generator's block-centering list
+		// (same reasoning as the Descend/MineDown/MineNeighborFloor case
+		// above - these get a centered steering target too), but
+		// previously had no dedicated case here at all and fell through
+		// to the tight default (0.18 horizontal) checked against the raw
+		// corner - the same mismatch that caused MineNeighborFloor's live
+		// stuck loop, just never observed for a jump: forward momentum
+		// from the jump itself tends to carry the bot past the center
+		// toward (or beyond) the corner before it needs to register as
+		// complete, so this was a latent inconsistency rather than a
+		// confirmed one. Same inside-cell check as above rather than a
+		// tight radius.
 		insideX := deltaPos.X >= -1.1 && deltaPos.X <= 0.1
 		insideZ := deltaPos.Z >= -1.1 && deltaPos.Z <= 0.1
 		return insideX && insideZ &&

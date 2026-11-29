@@ -1459,6 +1459,71 @@ func (mv *MovementValidator) tryMineNeighborFloor(from models.V3, dx, dz float64
 	}, true
 }
 
+// tryMineUpDiagonal checks whether MineUpDiagonal can offer a route one
+// block up AND one block over, in cardinal direction (dx, dz) - the
+// upward mirror of tryMineDownDiagonal. Three cells matter: the headroom
+// directly above `from` (needed to jump at all, mirrors CanAscend's own
+// jumpSpace check), and the destination's feet+head (one block up, one
+// over). A solid-but-undiggable cell on any of them makes the whole move
+// impossible, same reasoning as every other try* function in this file.
+//
+// Deliberately never touches the destination's own ground-support cell
+// (one cardinal direction over, at `from`'s own Y) - unlike the three
+// cells above, that one must already be solid: it's what the bot will
+// actually land on after the jump, the same way MineDownDiagonal never
+// touches the column the bot is currently standing on. Checked via
+// hasGroundSupport, not mined - if it's not already solid, this move
+// doesn't apply (an ordinary Descend/MineDownDiagonal one level further
+// down is the right move there instead, not a jump with nothing to land
+// on).
+func (mv *MovementValidator) tryMineUpDiagonal(from models.V3, dx, dz float64) (PathStep, bool) {
+	landing := from.Add(models.V3{X: dx, Y: 1, Z: dz})
+	landingHead := from.Add(models.V3{X: dx, Y: 2, Z: dz})
+	overhead := from.Add(models.V3{X: 0, Y: 2, Z: 0})
+
+	landingHardness, landingBlocked := mv.mineObstructionAt(landing)
+	headHardness, headBlocked := mv.mineObstructionAt(landingHead)
+	overheadHardness, overheadBlocked := mv.mineObstructionAt(overhead)
+
+	if !landingBlocked && !headBlocked && !overheadBlocked {
+		return PathStep{}, false // nothing to mine - ordinary AscendJump/AscendStairs already covers this
+	}
+	if !overheadBlocked && !mv.isBlockPassable(overhead) {
+		return PathStep{}, false // headroom above `from` is solid but undiggable - can't even jump
+	}
+	if !landingBlocked && !mv.isBlockPassable(landing) {
+		return PathStep{}, false // destination feet cell is solid but undiggable - no route at all
+	}
+	if !headBlocked && !mv.isBlockPassable(landingHead) {
+		return PathStep{}, false // destination head cell is solid but undiggable - no route at all
+	}
+	if !mv.hasGroundSupport(landing) {
+		return PathStep{}, false // nothing to land on - this move clears the path up, it never creates its own floor
+	}
+
+	targets := make([]models.V3, 0, 3)
+	hardnesses := make([]float64, 0, 3)
+	if overheadBlocked {
+		targets = append(targets, overhead)
+		hardnesses = append(hardnesses, overheadHardness)
+	}
+	if headBlocked {
+		targets = append(targets, landingHead)
+		hardnesses = append(hardnesses, headHardness)
+	}
+	if landingBlocked {
+		targets = append(targets, landing)
+		hardnesses = append(hardnesses, landingHardness)
+	}
+
+	return PathStep{
+		Position:    landing,
+		Movement:    MineUpDiagonal,
+		Cost:        mineMoveCost(hardnesses...),
+		MineTargets: targets,
+	}, true
+}
+
 // GetPossibleMoves returns all valid moves from a given position
 // Optionally filters moves based on goal to reduce search space (pass zero models.V3 to disable filtering)
 func (mv *MovementValidator) GetPossibleMoves(from models.V3, goal models.V3, prune *MovePruneConfig) []PathStep {
@@ -1511,6 +1576,11 @@ func (mv *MovementValidator) GetPossibleMoves(from models.V3, goal models.V3, pr
 					Movement: AscendJump,
 					Cost:     AscendJump.BaseCost(),
 				})
+			} else if step, ok := mv.tryMineUpDiagonal(from, dir.dx, dir.dz); ok {
+				// Neither an ordinary stair-walk nor a plain jump works -
+				// try digging a diagonal staircase up instead (operator
+				// design, 2026-11-28).
+				moves = append(moves, step)
 			}
 		}
 

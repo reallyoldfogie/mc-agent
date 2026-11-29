@@ -100,6 +100,23 @@ const (
 	// needs to both mine and move in the same step, unlike an earlier,
 	// straddle-based design for the same idea that didn't work out.
 	MineNeighborFloor
+	// MineUpDiagonal breaks up to three blocks to turn an ordinary
+	// AscendJump (one block up, one cardinal direction over) into a
+	// possible route through solid rock: the headroom directly above
+	// `from` (needed to jump at all), and the destination cell's own
+	// feet+head (one block up, one over). Never touches the destination's
+	// ground-support cell (one cardinal direction over, at `from`'s own
+	// Y) - that must already be solid, the same way MineDownDiagonal
+	// never touches the column the bot is currently standing on. Found
+	// live, 2026-11-28: a bot that fell into a hole from an earlier
+	// episode, well below where any adjacent column had already been
+	// opened up, had no way back toward the surface at all - the
+	// pathfinder's existing moves only ever went down or level. Chained
+	// across repeated calls in the same direction, this builds a
+	// staircase diagonally upward one step at a time (operator design,
+	// 2026-11-28) - see pathfinding.tryMineUpDiagonal's own doc comment
+	// for the exact three cells and why each is independently optional.
+	MineUpDiagonal
 )
 
 // String returns the name of the movement type.
@@ -191,6 +208,8 @@ func (mt MovementType) String() string {
 		return "MineDownDiagonal"
 	case MineNeighborFloor:
 		return "MineNeighborFloor"
+	case MineUpDiagonal:
+		return "MineUpDiagonal"
 	default:
 		return "Unknown"
 	}
@@ -275,7 +294,7 @@ func (mt MovementType) BaseCost() float64 {
 		return 0.60
 	case VehicleFly3D:
 		return 0.4
-	case MineThrough, MineDown, MineDownDiagonal, MineNeighborFloor:
+	case MineThrough, MineDown, MineDownDiagonal, MineNeighborFloor, MineUpDiagonal:
 		// Representative only - pathfinding.mineMoveCost computes the real,
 		// hardness-scaled per-step cost at generation time (same pattern
 		// Jump2's "+0.5" variant already uses above). This flat value is a
@@ -302,10 +321,12 @@ type PathStep struct {
 	// was also solid), MineDown (always exactly 1: Position itself,
 	// since the destination cell IS the block being broken), MineDownDiagonal
 	// (1-3 entries: the landing cell plus whichever headroom cells needed
-	// clearing), and MineNeighborFloor (1-2 entries: the adjacent column's
+	// clearing), MineNeighborFloor (1-2 entries: the adjacent column's
 	// floor cell, plus one more level beneath it if that also needed
-	// clearing - see pathfinding.tryMineNeighborFloor). nil/empty for
-	// every other movement type.
+	// clearing - see pathfinding.tryMineNeighborFloor), and MineUpDiagonal
+	// (0-3 entries: the headroom cell above `from`, the destination's
+	// head, and the destination's feet - see pathfinding.tryMineUpDiagonal).
+	// nil/empty for every other movement type.
 	MineTargets []V3
 }
 
