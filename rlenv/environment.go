@@ -1708,26 +1708,41 @@ func (e *Environment) dispatchGoToTarget() (x, y, z float64) {
 	// depth set once from the episode's anchor (mineSearchAnchorY -
 	// buriedExploreDepth()), not adjusted as digging actually progresses -
 	// see observationUnknownDirection's own doc comment. Once the bot has
-	// already dug past that depth (its own current Y is already below
-	// it), re-dispatching straight at the stale Y walks it back up into
-	// the vertical shaft it already excavated getting here: open air
-	// above, nothing within the pathfinder's own narrow goal-radius check
-	// to stand on, so the dispatch fails immediately with "missing ground
+	// JUST dug past that depth by about one hop's worth or less, re-
+	// dispatching straight at the stale Y walks it back up into the
+	// vertical shaft it only just excavated getting here: open air above,
+	// nothing within the pathfinder's own narrow goal-radius check to
+	// stand on, so the dispatch fails immediately with "missing ground
 	// support" every single time - found live, 2026-11-27: 72% of all
 	// movetoquiet failures since the mineRememberedDirectUnreachable fix
 	// (environment.go's own mineRememberedDirectUnreachable, a separate,
 	// already-fixed issue) were exactly this, the same handful of
 	// stale-depth positions repeated 60-75 times each with zero actual
-	// movement in between - the dominant reason mine_buried's truncation
-	// rate climbed back up after that fix's initial improvement faded.
+	// movement in between.
+	//
+	// Deliberately bounded to one hop's worth of overshoot
+	// (blindExploreStepDistance), not unconditional - found live,
+	// 2026-11-28: an unconditional version traps a bot that ended up WAY
+	// below the target depth through no digging of its own (e.g. falling
+	// into a hole dug by a different episode entirely, well past where
+	// ore could ever be seeded - see seed-template-ore-max-depth) at that
+	// wrong depth forever, wandering only horizontally with no way back
+	// up (spectated directly: a bot visibly moving back and forth but
+	// never climbing, 8+ blocks below the target). A small overshoot
+	// really is "just dug past it, don't bother climbing back for so
+	// little" - a large one is a real signal something's wrong, and the
+	// bot climbing back toward the depth where its actual goal realistically
+	// is remains the only path to ever succeeding this episode.
+	//
 	// Only touches the DISPATCHED Y, not x/y/z above (currentGoToTarget's
 	// own return value) - the observation's unknownDx/Dy/Dz features and
 	// reward.go's distance shaping both still measure against the true,
 	// unmodified target, per dispatchGoToTarget's own doc comment above;
 	// this just stops asking the bot to walk somewhere it provably already
 	// cleared, in favor of continuing toward the quadrant's X/Z at the
-	// depth it's actually at.
-	if !e.mineEverSeen && pos.Y < y {
+	// depth it's actually at - but only while that's a small, recent
+	// overshoot, not a standing policy of never climbing.
+	if !e.mineEverSeen && pos.Y < y && y-pos.Y <= blindExploreStepDistance {
 		y = pos.Y
 	}
 	dx, dy, dz := x-pos.X, y-pos.Y, z-pos.Z

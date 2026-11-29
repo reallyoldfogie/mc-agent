@@ -132,13 +132,16 @@ func TestKnownBuriedTargetGotoIsClamped(t *testing.T) {
 // 2026-11-27: the quadrant exploration target's Y is fixed once per
 // episode (anchorY - buriedExploreDepth(), 0 - 5 = -5 for buriedTestConfig's
 // MineSearchRadius 10) and never adjusted as digging actually progresses.
-// Once the bot has already dug past that depth, re-dispatching straight at
-// the stale Y asks it to climb back up into the shaft it already
-// excavated - open air above, nothing for the pathfinder to stand on, a
-// guaranteed "missing ground support" failure every time (72% of all
-// movetoquiet failures in one live window). The dispatched Y must instead
-// stay at the bot's own current depth once it's already below the stale
-// target, continuing toward the quadrant's X/Z rather than climbing.
+// Once the bot has JUST dug past that depth by a small amount (here, 2
+// blocks - within one hop, blindExploreStepDistance 4), re-dispatching
+// straight at the stale Y asks it to climb back up into the shaft it only
+// just excavated - open air above, nothing for the pathfinder to stand
+// on, a guaranteed "missing ground support" failure every time (72% of
+// all movetoquiet failures in one live window). For a SMALL, recent
+// overshoot like this, the dispatched Y should instead stay at the bot's
+// own current depth, continuing toward the quadrant's X/Z rather than
+// climbing - see TestBlindExplorationClimbsBackWhenFarBelowStaleDepth for
+// the opposite case (a large overshoot, where climbing back is correct).
 func TestBlindExplorationDoesNotClimbBackToStaleDepth(t *testing.T) {
 	agent := newFakeAgent(0, 0, 0)
 	cfg := buriedTestConfig()
@@ -148,16 +151,50 @@ func TestBlindExplorationDoesNotClimbBackToStaleDepth(t *testing.T) {
 		t.Fatalf("Reset: %v", err)
 	}
 
-	// Simulate having already dug well past the quadrant's fixed
-	// exploration depth (-5) before this dispatch - e.g. chasing a
-	// different lead straight down.
+	// Simulate having just dug slightly past the quadrant's fixed
+	// exploration depth (-5) before this dispatch - overshoot of 2,
+	// within one hop's worth (blindExploreStepDistance 4).
+	agent.y = -7
+
+	if _, err := env.Step(ctx, rlenv.ActionGoToTarget); err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+
+	if agent.y > -6.5 {
+		t.Fatalf("agent.y = %.2f after dispatch, want it to stay near -7 (not climb back toward the stale target depth -5) - a bot that only just dug slightly past the exploration depth should keep heading toward the quadrant's X/Z at its own current depth, not be walked back up into the shaft it just excavated", agent.y)
+	}
+}
+
+// TestBlindExplorationClimbsBackWhenFarBelowStaleDepth is the fix found
+// live, 2026-11-28: the stale-depth clamp above must not be unconditional
+// - a bot that ends up WAY below the exploration target through no
+// digging of its own this episode (e.g. falling into a hole left over
+// from a different episode entirely, well past where ore could ever be
+// seeded) must still be allowed to climb back toward the depth where its
+// actual goal realistically is, or it's stuck wandering horizontally
+// forever with no path to ever succeeding - spectated directly: a bot
+// visibly moving back and forth but never upward, 8+ blocks below the
+// target depth.
+func TestBlindExplorationClimbsBackWhenFarBelowStaleDepth(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	cfg := buriedTestConfig()
+	env := newTestEnvironment(t, agent, cfg)
+	ctx := context.Background()
+	if _, err := env.Reset(ctx); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	// Simulate having fallen well below the quadrant's fixed exploration
+	// depth (-5) - overshoot of 5, more than one hop's worth
+	// (blindExploreStepDistance 4), the signature of a fall rather than
+	// deliberate digging toward it.
 	agent.y = -10
 
 	if _, err := env.Step(ctx, rlenv.ActionGoToTarget); err != nil {
 		t.Fatalf("Step: %v", err)
 	}
 
-	if agent.y > -9.5 {
-		t.Fatalf("agent.y = %.2f after dispatch, want it to stay near -10 (not climb back toward the stale target depth -5) - a bot that already dug past the exploration depth should keep heading toward the quadrant's X/Z at its own current depth, not be walked back up into the shaft it already excavated", agent.y)
+	if agent.y <= -10 {
+		t.Fatalf("agent.y = %.2f after dispatch, want it to climb back up toward the target depth -5 (not stay pinned at -10) - a bot drastically below the exploration depth must still be allowed to climb back toward where its goal realistically is", agent.y)
 	}
 }
