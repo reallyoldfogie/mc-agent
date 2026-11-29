@@ -176,10 +176,13 @@ func TestGetPossibleMoves_OffersMineNeighborRoof(t *testing.T) {
 	from := models.V3{X: 0, Y: 1, Z: 0}
 	moves := mv.GetPossibleMoves(from, models.V3{}, nil)
 
-	landing := models.V3{X: 1, Y: 2, Z: 0}
-	move := findMove(moves, pathfinding.MineNeighborRoof, landing)
-	require.NotNil(t, move, "expected a MineNeighborRoof move to %v, got moves=%v", landing, moves)
-	require.Equal(t, []models.V3{landing}, move.MineTargets)
+	// Position is `from` itself, not the roof cell - this move has no
+	// movement component of its own (fixed 2026-11-29); only MineTargets
+	// names the ceiling cell actually being mined.
+	roofCell := models.V3{X: 1, Y: 2, Z: 0}
+	move := findMove(moves, pathfinding.MineNeighborRoof, from)
+	require.NotNil(t, move, "expected a MineNeighborRoof move at %v (mining %v), got moves=%v", from, roofCell, moves)
+	require.Equal(t, []models.V3{roofCell}, move.MineTargets)
 	require.InDelta(t, 8.0+1.5*2.0, move.Cost, 0.001)
 }
 
@@ -205,8 +208,7 @@ func TestGetPossibleMoves_OffersMineNeighborRoofWithoutGroundSupport(t *testing.
 	from := models.V3{X: 0, Y: 1, Z: 0}
 	moves := mv.GetPossibleMoves(from, models.V3{}, nil)
 
-	landing := models.V3{X: 1, Y: 2, Z: 0}
-	require.NotNil(t, findMove(moves, pathfinding.MineNeighborRoof, landing),
+	require.NotNil(t, findMove(moves, pathfinding.MineNeighborRoof, from),
 		"MineNeighborRoof must be offered even without confirmed ground support at the landing cell, got moves=%v", moves)
 }
 

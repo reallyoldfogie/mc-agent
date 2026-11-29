@@ -1554,6 +1554,23 @@ func (mv *MovementValidator) tryMineUpDiagonal(from models.V3, dx, dz float64) (
 // decline over. See MineUpDiagonal for the move that actually guarantees
 // a landing, when progress (not just testing what's overhead) is the
 // point.
+//
+// Position is `from`, not `roof` (fixed 2026-11-29, operator direction)
+// - this move has no movement component or expectation of its own, only
+// a success gate ("is roof now air"); it might *enable* a later,
+// separate move into colA, but doesn't make that move itself. Setting
+// Position to roof wired this through GenerateInputs/EstimateTicksRequired/
+// IsComplete's own AscendJump-shared cases, which all assume a real
+// one-block-up-and-over displacement with a landing to steer toward -
+// found live: with no ground-support guarantee at colA (by design,
+// above), GenerateInputs' jump-timing case (deltaPos.Y > 0.2, always
+// true here since roof is a block above from) held Jump asserted
+// continuously with nowhere to land, bouncing the bot in place for 80+
+// ticks until either the trace's own safety cap or the server's own
+// anti-fly check ended it. Position=from makes deltaPos ~0 against
+// every one of those functions' own *defaults* (no case needed), which
+// is exactly right: zero inputs, and IsComplete already true the moment
+// isMineActionStep lets it be checked at all.
 func (mv *MovementValidator) tryMineNeighborRoof(from models.V3, dx, dz float64) (PathStep, bool) {
 	colA := from.Add(models.V3{X: dx, Y: 0, Z: dz})
 	// Only the feet cell, not isPositionPassable's usual feet+head check -
@@ -1571,7 +1588,7 @@ func (mv *MovementValidator) tryMineNeighborRoof(from models.V3, dx, dz float64)
 	}
 
 	return PathStep{
-		Position:    roof,
+		Position:    from,
 		Movement:    MineNeighborRoof,
 		Cost:        mineMoveCost(hardness),
 		MineTargets: []models.V3{roof},

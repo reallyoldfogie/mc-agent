@@ -77,17 +77,27 @@ func IsComplete(currentPos models.V3, targetStep PathStep) bool {
 		insideZ := deltaPos.Z >= -1.1 && deltaPos.Z <= 0.1
 		return insideX && insideZ && deltaPos.Y >= -0.05
 
-	case AscendJump, DiagonalAscend, MineUpDiagonal, MineNeighborRoof:
+	case AscendJump, DiagonalAscend, MineUpDiagonal:
 		// Jump up one block (straight or diagonal) onto a platform.
-		// MineUpDiagonal/MineNeighborRoof (2026-11-28) only ever reach
-		// here once their own obstruction is cleared (isMineActionStep),
-		// at which point the landing is geometrically identical to an
-		// ordinary AscendJump, so the same completion check applies
-		// unchanged - MineNeighborRoof has no ground-support guarantee,
-		// so it may never actually register complete here and instead
-		// fall back into the neighbor column, which is fine: that's
-		// still a safe, already-confirmed-open spot. Also in the input
-		// generator's block-centering list
+		// MineUpDiagonal (2026-11-28) only ever reaches here once its own
+		// obstruction is cleared (isMineActionStep), at which point the
+		// landing is geometrically identical to an ordinary AscendJump,
+		// so the same completion check applies unchanged.
+		//
+		// MineNeighborRoof does NOT belong here (fixed 2026-11-29,
+		// operator direction) - it has no movement component of its own,
+		// only a success gate ("is the roof now air"), so Position ==
+		// from (tryMineNeighborRoof's own doc comment) and the default
+		// case below already returns true the moment isMineActionStep
+		// lets this run at all (deltaPos ~= 0 against the bot's own
+		// unchanged position). Grouping it in this jump-landing case
+		// instead fed GenerateInputs' matching case a target a full
+		// block above from with no ground-support guarantee - Jump held
+		// continuously with nowhere to land, bouncing in place until a
+		// stall-trace safety cap or the server's own anti-fly check
+		// ended it.
+		//
+		// Also in the input generator's block-centering list
 		// (same reasoning as the Descend/MineDown/MineNeighborFloor case
 		// above - these get a centered steering target too), but
 		// previously had no dedicated case here at all and fell through

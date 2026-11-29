@@ -135,8 +135,19 @@ const (
 	// spreading sideways back toward the bot after it breaks through
 	// (that needs the neighbor's own floor mined too, so lava drains
 	// down instead of pooling at the shared height) - a further
-	// refinement, not implemented yet. See pathfinding.tryMineNeighborRoof's
-	// own doc comment.
+	// refinement, not implemented yet.
+	//
+	// Has NO movement component or expectation of its own (fixed
+	// 2026-11-29, operator direction) - its only success gate is "is the
+	// target block now air," not arrival anywhere; it never relocates
+	// the bot (PathStep.Position is `from`, unchanged), though it may
+	// *enable* a later, separate move into the neighbor column. Briefly
+	// wired through the same jump-completion machinery as AscendJump
+	// instead - with no ground-support guarantee at the "landing," that
+	// held Jump asserted continuously with nowhere to land, bouncing the
+	// bot in place until a stall-trace safety cap or the server's own
+	// anti-fly check ended it. See pathfinding.tryMineNeighborRoof's own
+	// doc comment.
 	MineNeighborRoof
 )
 
@@ -350,7 +361,9 @@ type PathStep struct {
 	// (0-3 entries: the headroom cell above `from`, the destination's
 	// head, and the destination's feet - see pathfinding.tryMineUpDiagonal),
 	// and MineNeighborRoof (always exactly 1: the adjacent column's
-	// ceiling cell, Position itself - see pathfinding.tryMineNeighborRoof).
+	// ceiling cell, one block above and over from Position - NOT Position
+	// itself, since this move never relocates the bot (fixed 2026-11-29)
+	// - see pathfinding.tryMineNeighborRoof).
 	// nil/empty for every other movement type.
 	MineTargets []V3
 }
