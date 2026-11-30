@@ -2,6 +2,7 @@ package rlenv_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -553,6 +554,43 @@ func TestResetLiftsTheBotClearBeforeCloningOntoItsOwnStandingSpot(t *testing.T) 
 	final := agent.teleportCalls[len(agent.teleportCalls)-1]
 	if final.x != 10 || final.y != -60 || final.z != 5 {
 		t.Fatalf("final teleport = %+v, want the configured origin (10,-60,5) unchanged", final)
+	}
+}
+
+// TestResetSkipsClonePasteWhenTheSafetyLiftFailsToConfirm is the
+// regression test for the gap in the fix above: found live, 2026-11-30,
+// the pre-clone lift's own TeleportTo call failed with "position never
+// synced... within 10s" 1160 times in under 24 hours (the same
+// TeleportTo reliability issue mc-rsi-trainer's own
+// docs/bugs/disconnect-recovery-nested-retries-slow.md already traces
+// for the post-clone origin teleport), and the original code logged
+// that error and pasted anyway - defeating the whole point of lifting
+// first. Traced one bot through exactly this: lift failed, clone
+// pasted onto its unmoved position, embedded it (feet and head both
+// SOLID) for real suffocation damage. A lift that can't be confirmed
+// must skip this attempt's own paste entirely instead.
+func TestResetSkipsClonePasteWhenTheSafetyLiftFailsToConfirm(t *testing.T) {
+	agent := newFakeAgent(10, -60, 5)
+	agent.teleportErr = errors.New("fakeAgent: forced permanent TeleportTo failure")
+	origin := [3]float64{10, -60, 5}
+	template := [3]float64{0, -60, 5000}
+	cfg := testConfig()
+	cfg.ResetOrigin = &origin
+	cfg.CloneAreaFrom = &template
+	cfg.CloneAreaRadius = 3
+	cfg.CloneAreaDepth = 3
+	env := newTestEnvironment(t, agent, cfg)
+
+	// Every TeleportTo fails, including the post-clone origin teleport,
+	// so Reset itself must ultimately fail too (once its own retries are
+	// exhausted) - that's expected and not what this test is about.
+	_, err := env.Reset(context.Background())
+	if err == nil {
+		t.Fatal("Reset: want an error (every TeleportTo fails), got nil")
+	}
+
+	if len(agent.clonedAreas) != 0 {
+		t.Fatalf("clonedAreas = %v, want none - a lift that never confirmed must never be followed by a paste", agent.clonedAreas)
 	}
 }
 

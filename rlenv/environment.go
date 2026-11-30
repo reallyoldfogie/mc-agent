@@ -3945,12 +3945,34 @@ func (e *Environment) cloneArea(ctx context.Context) {
 	// bot again. X/Z stay wherever the bot already is - only Y needs to
 	// clear the paste, and every column in the destination radius shares
 	// the same fixed Y-range regardless of X/Z.
+	// The lift must actually be *confirmed* before any pasting happens -
+	// found live, 2026-11-30: this exact TeleportTo call failed with
+	// "position never synced... within 10s" 1160 times in under 24 hours
+	// (the same underlying TeleportTo reliability issue mc-rsi-trainer's
+	// own docs/bugs/disconnect-recovery-nested-retries-slow.md already
+	// traces for the post-clone origin teleport - a systemic problem in
+	// agent.TeleportTo itself, not specific to this call). The original
+	// version here logged the error and pasted anyway, on the mistaken
+	// assumption that a failed lift was rare enough not to matter -
+	// traced one specific bot through this exact failure live: lift
+	// failed, clone pasted directly onto its unmoved position, embedded
+	// it (both feet and head cells SOLID) for ~650ms of real suffocation
+	// damage before a later attempt's teleport finally confirmed. Pasting
+	// blind defeats the entire point of lifting first, so a lift that
+	// can't be confirmed must skip this attempt's own paste entirely
+	// instead - the caller's own outer retry (resetAttempt's 3 attempts,
+	// instrumentedEnvironment's 6 on top of that) will simply try the
+	// whole thing again, which is slow but never dangerous.
 	if resetAgent, ok := e.agent.(ResetAgent); ok {
-		if pos, _, _, posOk := e.agent.GetPosition(); posOk {
-			safeY := float64(sy + height + cloneAreaLiftClearance)
-			if err := resetAgent.TeleportTo(ctx, pos.X, safeY, pos.Z); err != nil {
-				log.Printf("rlenv: lifting clear of clone-area destination before cloning onto (%d,%d,%d): %v", dx, sy, dz, err)
-			}
+		pos, _, _, posOk := e.agent.GetPosition()
+		if !posOk {
+			log.Printf("rlenv: skipping clone onto (%d,%d,%d) this attempt - bot position unknown, can't confirm the pre-paste lift", dx, sy, dz)
+			return
+		}
+		safeY := float64(sy + height + cloneAreaLiftClearance)
+		if err := resetAgent.TeleportTo(ctx, pos.X, safeY, pos.Z); err != nil {
+			log.Printf("rlenv: skipping clone onto (%d,%d,%d) this attempt - lifting clear first failed: %v", dx, sy, dz, err)
+			return
 		}
 	}
 
