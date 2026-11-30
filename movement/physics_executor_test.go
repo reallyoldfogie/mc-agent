@@ -1032,3 +1032,104 @@ func TestMineStepTargets_OnlyExtendsMineThrough(t *testing.T) {
 		t.Fatalf("mineStepTargets = %v for a MineDown step, want its own unchanged MineTargets %v", got, original)
 	}
 }
+
+// TestGenerateNavigationInputs_SuppressesAFreshJumpTooSoonAfterLanding is
+// the regression test for jumpSettleGap (found live, 2026-11-29/30: two
+// otherwise-legitimate jumps fired back to back with no settle gap got a
+// bot kicked by the server's own anti-fly check). A bot that just landed
+// (groundedSince set to "now") and is starting a brand-new AscendJump step
+// must have Jump suppressed (and throttle zeroed) even though the step's
+// own geometry would otherwise clearly call for it.
+func TestGenerateNavigationInputs_SuppressesAFreshJumpTooSoonAfterLanding(t *testing.T) {
+	exec := createTestPhysicsExecutor()
+	pos, yaw, pitch, _ := exec.physicsState.GetPosition() // (0, 64, 0)
+	exec.physicsState.SetPosition(pos, yaw, pitch, true)  // confirmed grounded
+
+	path := &pathfinding.Path{
+		Steps: []pathfinding.PathStep{
+			{Position: models.V3{X: 1, Y: 65, Z: 0}, Movement: pathfinding.AscendJump, Cost: 1.0},
+		},
+		TotalCost: 1.0,
+		StartPos:  pos,
+		GoalPos:   models.V3{X: 1, Y: 65, Z: 0},
+		Found:     true,
+	}
+	if err := exec.SetPath(path); err != nil {
+		t.Fatalf("SetPath: %v", err)
+	}
+
+	// Just landed - well inside jumpSettleGap.
+	exec.groundedSince = time.Now()
+
+	inputs := exec.generateNavigationInputs()
+	if inputs.Jump {
+		t.Fatalf("Jump = true, want false (landed %v ago, jumpSettleGap is %v)", time.Since(exec.groundedSince), jumpSettleGap)
+	}
+	if inputs.ThrottleX != 0 || inputs.ThrottleZ != 0 {
+		t.Fatalf("Throttle = (%.2f, %.2f), want (0, 0) while the jump itself is suppressed", inputs.ThrottleX, inputs.ThrottleZ)
+	}
+}
+
+// TestGenerateNavigationInputs_AllowsAJumpOnceTheSettleGapHasElapsed is
+// the companion case: once the bot has been grounded for longer than
+// jumpSettleGap, the exact same step must produce a real Jump input -
+// this isn't a permanent block on AscendJump, just a brief delay.
+func TestGenerateNavigationInputs_AllowsAJumpOnceTheSettleGapHasElapsed(t *testing.T) {
+	exec := createTestPhysicsExecutor()
+	pos, yaw, pitch, _ := exec.physicsState.GetPosition()
+	exec.physicsState.SetPosition(pos, yaw, pitch, true)
+
+	path := &pathfinding.Path{
+		Steps: []pathfinding.PathStep{
+			{Position: models.V3{X: 1, Y: 65, Z: 0}, Movement: pathfinding.AscendJump, Cost: 1.0},
+		},
+		TotalCost: 1.0,
+		StartPos:  pos,
+		GoalPos:   models.V3{X: 1, Y: 65, Z: 0},
+		Found:     true,
+	}
+	if err := exec.SetPath(path); err != nil {
+		t.Fatalf("SetPath: %v", err)
+	}
+
+	// Landed well before jumpSettleGap's own window.
+	exec.groundedSince = time.Now().Add(-jumpSettleGap - 50*time.Millisecond)
+
+	inputs := exec.generateNavigationInputs()
+	if !inputs.Jump {
+		t.Fatalf("Jump = false, want true (landed %v ago, past jumpSettleGap %v)", time.Since(exec.groundedSince), jumpSettleGap)
+	}
+}
+
+// TestGenerateNavigationInputs_JumpSettleGapDoesNotAffectNonJumpSteps
+// confirms the gate is scoped to isJumpStep's own list (see its doc
+// comment) - an ordinary Traverse step must behave identically regardless
+// of groundedSince, since it never asserts Jump in the first place.
+func TestGenerateNavigationInputs_JumpSettleGapDoesNotAffectNonJumpSteps(t *testing.T) {
+	exec := createTestPhysicsExecutor()
+	pos, yaw, pitch, _ := exec.physicsState.GetPosition()
+	exec.physicsState.SetPosition(pos, yaw, pitch, true)
+
+	path := &pathfinding.Path{
+		Steps: []pathfinding.PathStep{
+			{Position: models.V3{X: 1, Y: 64, Z: 0}, Movement: pathfinding.Traverse, Cost: 1.0},
+		},
+		TotalCost: 1.0,
+		StartPos:  pos,
+		GoalPos:   models.V3{X: 1, Y: 64, Z: 0},
+		Found:     true,
+	}
+	if err := exec.SetPath(path); err != nil {
+		t.Fatalf("SetPath: %v", err)
+	}
+
+	exec.groundedSince = time.Now() // just landed, well inside jumpSettleGap
+
+	inputs := exec.generateNavigationInputs()
+	if inputs.Jump {
+		t.Fatalf("Jump = true for a Traverse step, want false regardless of jumpSettleGap")
+	}
+	if inputs.ThrottleX == 0 && inputs.ThrottleZ == 0 {
+		t.Fatalf("Throttle = (0, 0) for a Traverse step, want nonzero - jumpSettleGap must not zero throttle on a non-jump step")
+	}
+}

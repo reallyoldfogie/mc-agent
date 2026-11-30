@@ -102,6 +102,27 @@ const airborneTraceThreshold = 20
 // mechanism once the live trace answers the question above.
 const mineStallTraceMaxTicks = 80
 
+// jumpSettleGap is the minimum time the bot must have been continuously
+// grounded (see groundedSince) before a fresh jump-type step
+// (isJumpStep) is allowed to actually assert Jump, instead of pausing
+// in place until the gap elapses. Found live, 2026-11-29/30: two
+// otherwise-ordinary jumps (each one individually landing correctly,
+// with real ground support both times - not a bounce trap) fired back
+// to back with under half a second between the first one's landing and
+// the second one's own liftoff, no walking/settling step in between,
+// and got the bot kicked by the server's own anti-fly check
+// (multiplayer.disconnect.flying) - repeatedly, one bot 5 times in
+// ~2.25 hours. Vanilla's own fly-check isn't public, so this value is
+// an estimate, not confirmed against live telemetry the way e.g.
+// physics.JumpVelocity was: large enough to clearly break the
+// back-to-back pattern that triggered the kick, small enough (a third
+// of a second) to cost nothing meaningful against the alternative of
+// losing 12+ minutes to mc-rsi-trainer's own disconnect-recovery
+// cascade (see that repo's docs/bugs/disconnect-recovery-nested-retries-slow.md)
+// every time it fires. Revisit if kicks keep happening with this in
+// place, or if it turns out to be bigger than it needs to be.
+const jumpSettleGap = 300 * time.Millisecond
+
 // StuckRecoveryFn is a callback function for stuck recovery.
 // It receives the current position, the remaining goal position, and the
 // movement type of the step the agent was stuck on ("<none>" if no path
@@ -182,6 +203,14 @@ type PhysicsMovementExecutor struct {
 	// from tick()'s own goroutine, same as every other tick-loop-local
 	// field in this struct.
 	mineStallTraceTick int
+
+	// groundedSince is the start of the bot's current unbroken onGround
+	// streak - the zero Time while airborne, set to time.Now() the
+	// instant onGround transitions false->true, and left unchanged on
+	// every subsequent grounded tick so time.Since(groundedSince) always
+	// reads "how long have I been continuously grounded." See
+	// jumpSettleGap's own doc comment for what this backs.
+	groundedSince time.Time
 
 	// Stuck detection and recovery
 	stepStartTime     time.Time       // When current step started
@@ -1786,18 +1815,35 @@ func isVehicleActionStep(m pathfinding.MovementType) bool {
 // not by isVehicleActionStep's switch/stuck-detection path: unlike a
 // vehicle action, a mine step still needs an ordinary walk/jump/fall into
 // Position once its obstruction is cleared, so it can't just be dispatched
-// to a single handler and left alone. MineUpDiagonal/MineNeighborRoof
-// (2026-11-28) follow this same shape exactly - clear the targets, then
-// walk/jump into Position like any other step (MineNeighborRoof's own
-// jump may simply not complete and fall back into the neighbor column
-// instead, which ordinary stuck-detection/repath recovery already
-// handles, same as any other failed jump) - unlike pillaring (mine, jump,
-// place a block underfoot, repeat), which isn't one of these at all
-// since it needs a block PLACED, not just removed, and isn't implemented
-// yet.
+// to a single handler and left alone. MineUpDiagonal (2026-11-28) follows
+// this same shape exactly - clear the targets, then walk/jump into
+// Position like any other step. MineNeighborRoof is also in this list
+// (its own targets still need clearing the same way) but has no
+// subsequent walk/jump at all once cleared (fixed 2026-11-29 - see its
+// own doc comment in models/path_types.go): Position == from, so the
+// ordinary isComplete/input-generation pipeline below is immediately
+// satisfied with zero inputs, not a real movement. Unlike pillaring
+// (mine, jump, place a block underfoot, repeat), which isn't one of
+// these at all since it needs a block PLACED, not just removed, and
+// isn't implemented yet.
 func isMineActionStep(m pathfinding.MovementType) bool {
 	return m == pathfinding.MineThrough || m == pathfinding.MineDown || m == pathfinding.MineDownDiagonal || m == pathfinding.MineNeighborFloor ||
 		m == pathfinding.MineUpDiagonal || m == pathfinding.MineNeighborRoof
+}
+
+// isJumpStep reports whether m is one of the movement types whose
+// GenerateInputs case can assert Jump to leave the ground under its own
+// power (AscendJump/DiagonalAscend/MineUpDiagonal's shared jump-timing
+// case, Jump2's gap jump, JumpToClimb/Jump2ToClimb's jump-to-grab) - see
+// jumpSettleGap's own doc comment for what this gates. Deliberately
+// scoped to this overland ascend/gap-jump family, not every Jump=true
+// case in input_generator.go (SwimUp/ExitWater's water-exit jumps,
+// ExitClimb's step-up-off-a-ladder jump): those weren't implicated in
+// the live kicks this exists to prevent, and gating them too would cost
+// real time on paths that never actually needed it.
+func isJumpStep(m pathfinding.MovementType) bool {
+	return m == pathfinding.AscendJump || m == pathfinding.DiagonalAscend || m == pathfinding.MineUpDiagonal ||
+		m == pathfinding.Jump2 || m == pathfinding.JumpToClimb || m == pathfinding.Jump2ToClimb
 }
 
 // mineStallTraceBlockState reports this bot's own CLIENT-SIDE belief
@@ -2052,8 +2098,20 @@ func (pe *PhysicsMovementExecutor) generateNavigationInputs() physics.Inputs {
 	goalPos := pe.currentPath.GoalPos
 	pe.pathMu.RUnlock()
 
-	pos, _, _, _ := pe.physicsState.GetPosition()
+	pos, _, _, onGround := pe.physicsState.GetPosition()
 	currentPos := models.V3{X: pos.X, Y: pos.Y, Z: pos.Z}
+
+	// Track the current unbroken onGround streak once per tick, right
+	// here at the top - see groundedSince's and jumpSettleGap's own doc
+	// comments for what this backs (suppressing a fresh jump that would
+	// otherwise fire too soon after the bot's last landing).
+	if onGround {
+		if pe.groundedSince.IsZero() {
+			pe.groundedSince = time.Now()
+		}
+	} else {
+		pe.groundedSince = time.Time{}
+	}
 
 	// MineThrough/MineDown: stay idle and (re)trigger the real mine until
 	// every target block is actually gone - see isMineActionStep's own doc
@@ -2282,6 +2340,18 @@ func (pe *PhysicsMovementExecutor) generateNavigationInputs() physics.Inputs {
 	// sneaking could never be disabled once enabled (e.g., from sideways recovery).
 	// This caused agents to get stuck on ladders since sneaking prevents descent.
 	inputs := pe.inputGen.GenerateInputs(pe.physicsState, step, 0)
+
+	// Suppress a fresh jump that would otherwise fire too soon after the
+	// bot's last landing - see jumpSettleGap's own doc comment for why.
+	// Zeroing throttle too, not just Jump: letting the bot keep walking
+	// toward the target while withholding only the jump risks bumping it
+	// into whatever it was about to jump onto/over instead of just
+	// pausing in place.
+	if inputs.Jump && onGround && isJumpStep(step.Movement) && time.Since(pe.groundedSince) < jumpSettleGap {
+		inputs.Jump = false
+		inputs.ThrottleX, inputs.ThrottleZ = 0, 0
+	}
+
 	if pe.mineStallTraceTick > 0 {
 		_, _, _, onGround := pe.physicsState.GetPosition()
 		vel := pe.physicsState.GetVelocity()
