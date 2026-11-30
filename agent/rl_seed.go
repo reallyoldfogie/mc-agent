@@ -58,8 +58,27 @@ const (
 // craftConfirmTimeout's doc comment (agent/craft.go) for the live evidence
 // (shared-server load under multi-bot training) that motivated bringing
 // every client-sync wait in this file up to the same 10s deadline.
+//
+// 2026-11-30: raised 10s -> 30s. Traced a live failure
+// ("position never synced... within 10s", 1304 occurrences in 24h) to the
+// Minecraft server itself falling behind under this run's 16-bot load, not
+// a lost/dropped teleport: the RCON command always returns success
+// immediately, and the bot's health visibly drops then rapidly re-climbs
+// (a burst of queued ticks replaying at once) a moment after each attempt -
+// the move is genuinely still queued, just delayed behind the server's own
+// backlog, confirmed live by watching one bot's lift retry identically 5
+// times over 90s before finally landing. 10s was simply giving up before
+// a real, in-flight confirmation had a chance to arrive - and retrying
+// (a brand-new RCON command) doesn't help since it lands in the same
+// backlog, it only adds to it. Picked 30s off the server's own live lag
+// distribution (24h of its "Can't keep up!" warnings, 1265 samples): p50
+// 4.1s, p90 16.7s, p95 21.4s, p99 35.1s, max 49.8s - 30s covers all but the
+// worst ~1.7% of real stalls without blocking anywhere near the tail.
+// mc-rsi-trainer's own cloneArea lift (rlenv/environment.go) still skips
+// its paste rather than proceeding blind if even this longer wait fails -
+// that safety net is what the remaining tail falls back to.
 const (
-	teleportSyncTimeout      = 10 * time.Second
+	teleportSyncTimeout      = 30 * time.Second
 	teleportSyncPollInterval = 100 * time.Millisecond
 	teleportSyncThreshold    = 0.5
 )
@@ -83,8 +102,13 @@ const (
 // re-introducing incidental slowness as a workaround.
 //
 // 2026-10-02: raised 5s -> 10s, same pass as teleportSyncTimeout above.
+//
+// 2026-11-30: raised 10s -> 30s, same pass and same live evidence as
+// teleportSyncTimeout above - raising only the position wait and leaving
+// this one at 10s would just move TeleportTo's failure point here instead
+// of fixing it, since both waits sit behind the same server-side backlog.
 const (
-	chunkSyncTimeout      = 10 * time.Second
+	chunkSyncTimeout      = 30 * time.Second
 	chunkSyncPollInterval = 100 * time.Millisecond
 )
 
