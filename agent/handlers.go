@@ -2311,6 +2311,18 @@ func (a *agent) onClientboundPosition(p pk.Packet) error {
 		return err
 	}
 
+	// Found 2026-11-30 chasing "position never synced... within 30s"
+	// (docs/bugs/teleportto-position-sync-unreliable-under-load.md): the
+	// success path below previously logged nothing at all, so there was
+	// no way to tell live whether this packet - the one TeleportTo's own
+	// poll loop is waiting on - ever arrived for a bot stuck failing to
+	// confirm, only late, or never. This is a rare packet in practice
+	// (server-initiated corrections, login/respawn, explicit teleports -
+	// not sent every tick for ordinary client-authoritative movement), so
+	// logging every occurrence at Info is cheap.
+	a.logf("[onClientboundPosition] Received: teleportID=%d pos=(%.2f,%.2f,%.2f) flags=%#x mounted=%v",
+		TeleportID, X, Y, Z, Flags, a.IsMounted())
+
 	if a.moveMirror != nil {
 		// First play-state packet; safe to allow replay mirror emissions now.
 		a.moveMirror.NotifyLoginSeen()
