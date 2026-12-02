@@ -24,6 +24,67 @@ type AbstractNode struct {
 	TempPosition models.V3
 }
 
+// removeCluster drops nodes owned by this cluster, including incoming edges.
+// Neighbors' independently built entrance nodes remain available for reconnection.
+func (g *AbstractGraph) removeCluster(clusterID ClusterID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for entrance, node := range g.Nodes {
+		if entrance.Cluster1 == clusterID {
+			g.removeNode(node)
+		}
+	}
+}
+
+// KnownGraphSnapshot contains detached known-terrain graph data. No cached
+// path or mutable entrance/node pointers escape into a request-local overlay.
+type KnownGraphSnapshot struct {
+	Nodes []KnownNodeSnapshot
+}
+
+type KnownNodeSnapshot struct {
+	Position         models.V3
+	OppositePosition models.V3
+	Cluster1         ClusterID
+	Cluster2         ClusterID
+	Edges            []KnownEdgeSnapshot
+}
+
+// Refined is independent of terrain knowledge: every edge in this snapshot
+// represents known terrain, including lazy edges without a cached detailed path.
+type KnownEdgeSnapshot struct {
+	To      int
+	Cost    float64
+	Refined bool
+}
+
+func (g *AbstractGraph) snapshot() KnownGraphSnapshot {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	snapshot := KnownGraphSnapshot{Nodes: make([]KnownNodeSnapshot, 0, len(g.Nodes))}
+	indices := make(map[*AbstractNode]int, len(g.Nodes))
+	for entrance, node := range g.Nodes {
+		if node.IsTemporary {
+			continue
+		}
+		indices[node] = len(snapshot.Nodes)
+		snapshot.Nodes = append(snapshot.Nodes, KnownNodeSnapshot{
+			Position: entrance.Pos1, OppositePosition: entrance.Pos2,
+			Cluster1: entrance.Cluster1, Cluster2: entrance.Cluster2,
+		})
+	}
+	for node, index := range indices {
+		for _, edge := range node.Edges {
+			if destination, exists := indices[edge.To]; exists {
+				snapshot.Nodes[index].Edges = append(snapshot.Nodes[index].Edges, KnownEdgeSnapshot{
+					To: destination, Cost: edge.Cost, Refined: edge.Path != nil,
+				})
+			}
+		}
+	}
+	return snapshot
+}
+
 // String returns a string representation of the abstract node
 func (n *AbstractNode) String() string {
 	if n.IsTemporary {
@@ -67,7 +128,8 @@ type AbstractGraph struct {
 	Nodes map[*Entrance]*AbstractNode
 	// ClusterSize is the size of each cluster dimension
 	ClusterSize int
-	// mu protects nodes map for concurrent access during parallel builds
+	// mu protects Nodes and all shared node edge slices and cached edge paths.
+	// Callers must not mutate exported graph pointers without coordination.
 	mu sync.RWMutex
 	// logger defaults to slog.Default() here (NewAbstractGraph itself takes
 	// no logger param to keep this type's zero-arg construction simple for
@@ -135,7 +197,10 @@ func (g *AbstractGraph) AddEdge(from, to *Entrance, cost float64, path *Path) {
 func (g *AbstractGraph) RemoveNode(node *AbstractNode) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.removeNode(node)
+}
 
+func (g *AbstractGraph) removeNode(node *AbstractNode) {
 	if node.Entrance != nil {
 		delete(g.Nodes, node.Entrance)
 	}
@@ -200,6 +265,8 @@ func (h *abstractNodeHeap) Pop() any {
 
 // SearchAbstractGraph performs A* search on the abstract graph
 func (g *AbstractGraph) SearchAbstractGraph(ctx context.Context, startNodes, goalNodes []*AbstractNode) []*AbstractEdge {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
 	if len(startNodes) == 0 || len(goalNodes) == 0 {
 		return nil
 	}

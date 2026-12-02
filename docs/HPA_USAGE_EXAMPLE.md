@@ -1,5 +1,9 @@
 # HPA* Usage Example
 
+For current unloaded-chunk navigation, proactive extensions, configuration, and validation, see [Navigation into unloaded chunks](UNLOADED_CHUNK_NAVIGATION.md).
+
+The examples below are historical sketches, not current API signatures or benchmark results. Runtime chunk/block callbacks now enqueue invalidation; pending changes are flushed before graph searches, builds, or snapshots rather than by the older timer/size thresholds described below. `OnChunkChange` accepts chunk-column coordinates and avoids enumerating every block. The live agent uses 32-block clusters, aligned with but larger than 16-block chunk columns.
+
 ## Basic Setup
 
 ```go

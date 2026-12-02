@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"runtime"
 	"sort"
-	"sync"
 	"time"
 
 	"github.com/reallyoldfogie/mc-agent/models"
@@ -68,10 +66,21 @@ func NewHPAPathFinderWithEPEAStar(world models.World, shapeMgr models.BlockShape
 
 // FindPath finds a path using hierarchical pathfinding
 func (hpa *hpaPathFinder) FindPath(ctx context.Context, start, goal models.V3, maxSteps int) (resultPath *Path, err error) {
+	ctx, cancel := boundedHPAContext(ctx)
+	defer cancel()
+	defer func() {
+		// A context that expires right as a valid path is found must not
+		// clobber that result: resultPath/err are only replaced here when
+		// the search didn't actually produce a found path in time.
+		if ctx.Err() != nil && (resultPath == nil || !resultPath.Found) {
+			resultPath = &Path{StartPos: start, GoalPos: goal}
+			err = ctx.Err()
+		}
+	}()
 	defer func() {
 		// Visualize final path
 		if hpa.debugViz != nil && hpa.debugViz.IsEnabled() && resultPath != nil {
-			hpa.debugViz.VisualizePath(context.Background(), resultPath)
+			hpa.debugViz.VisualizePath(ctx, resultPath)
 		}
 	}()
 
@@ -106,22 +115,86 @@ func (hpa *hpaPathFinder) FindPath(ctx context.Context, start, goal models.V3, m
 	// This avoids detours to cluster boundaries for nearby goals.
 	dist := start.DistanceTo(goal)
 	if dist <= float64(hpa.clusterSize) {
+		if err := hpa.builder.FlushInvalidations(ctx); err != nil {
+			return nil, err
+		}
 		utils.SafeLogger(hpa.logger).Debug(fmt.Sprintf("[HPA*] Short distance %.1f (<= clusterSize %d), using low-level pathfinding",
 			dist, hpa.clusterSize))
 		return hpa.lowLevelPathfinder.FindPath(ctx, start, goal, maxSteps)
 	}
 
+	if err := hpa.builder.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer hpa.builder.release()
+	hpa.builder.flushInvalidations()
+	hpa.builder.movementValidator.ResetBlockCache()
+
 	// Step 1: Build clusters containing start and goal
 	startClusterID := hpa.builder.GetClusterManager().GetClusterID(start)
 	goalClusterID := hpa.builder.GetClusterManager().GetClusterID(goal)
 
+	// Only clusters inside this box get built (see buildClusterRegionWithContext),
+	// so the abstract search can never actually traverse a cluster outside it; a
+	// one-cluster margin covers neighbor-adjacency effects on boundary entrances.
+	// An invalidation elsewhere in the world during this search is irrelevant to
+	// the path about to be returned and must not fail it.
+	usedMinX, usedMaxX := orderedInts(startClusterID.X, goalClusterID.X)
+	usedMinY, usedMaxY := orderedInts(startClusterID.Y, goalClusterID.Y)
+	usedMinZ, usedMaxZ := orderedInts(startClusterID.Z, goalClusterID.Z)
+	usedMinX--
+	usedMaxX++
+	usedMinY--
+	usedMaxY++
+	usedMinZ--
+	usedMaxZ++
+	defer func() {
+		hpa.builder.pendingMu.Lock()
+		changed := false
+		for clusterID := range hpa.builder.pendingClusters {
+			if clusterID.X >= usedMinX && clusterID.X <= usedMaxX &&
+				clusterID.Y >= usedMinY && clusterID.Y <= usedMaxY &&
+				clusterID.Z >= usedMinZ && clusterID.Z <= usedMaxZ {
+				changed = true
+				break
+			}
+		}
+		if !changed {
+			for chunk := range hpa.builder.pendingChunks {
+				chunkMinX, chunkMaxX := float64(chunk.X*16), float64(chunk.X*16+15)
+				chunkMinZ, chunkMaxZ := float64(chunk.Z*16), float64(chunk.Z*16+15)
+				clusterMinX := int(math.Floor(chunkMinX / float64(hpa.clusterSize)))
+				clusterMaxX := int(math.Floor(chunkMaxX / float64(hpa.clusterSize)))
+				clusterMinZ := int(math.Floor(chunkMinZ / float64(hpa.clusterSize)))
+				clusterMaxZ := int(math.Floor(chunkMaxZ / float64(hpa.clusterSize)))
+				if clusterMaxX >= usedMinX && clusterMinX <= usedMaxX &&
+					clusterMaxZ >= usedMinZ && clusterMinZ <= usedMaxZ {
+					changed = true
+					break
+				}
+			}
+		}
+		hpa.builder.pendingMu.Unlock()
+		if changed {
+			hpa.builder.flushInvalidations()
+			resultPath = nil
+			err = fmt.Errorf("world changed during HPA search; retry with current terrain")
+		}
+	}()
+
 	utils.SafeLogger(hpa.logger).Debug(fmt.Sprintf("[HPA*] Start cluster: %s, Goal cluster: %s", startClusterID.String(), goalClusterID.String()))
 
-	hpa.buildClusterRegion(startClusterID, goalClusterID)
+	if err := hpa.buildClusterRegionWithContext(ctx, startClusterID, goalClusterID); err != nil {
+		return nil, err
+	}
 
 	// Ensure clusters are built
-	hpa.builder.BuildCluster(startClusterID)
-	hpa.builder.BuildCluster(goalClusterID)
+	if _, err := hpa.builder.buildCluster(ctx, startClusterID); err != nil {
+		return nil, err
+	}
+	if _, err := hpa.builder.buildCluster(ctx, goalClusterID); err != nil {
+		return nil, err
+	}
 
 	// If same cluster, just use low-level pathfinding
 	if startClusterID == goalClusterID {
@@ -215,7 +288,7 @@ func (hpa *hpaPathFinder) FindPath(ctx context.Context, start, goal models.V3, m
 
 		// Visualize abstract path
 		if hpa.debugViz != nil && hpa.debugViz.IsEnabled() {
-			hpa.debugViz.VisualizeAbstractPath(context.Background(), abstractPath, start, goal)
+			hpa.debugViz.VisualizeAbstractPath(ctx, abstractPath, start, goal)
 		}
 
 		// Step 4: Try to refine this abstract path + final segment to goal
@@ -250,7 +323,7 @@ func (hpa *hpaPathFinder) FindPath(ctx context.Context, start, goal models.V3, m
 		return nil, fmt.Errorf("refined path normalization failed: %w", err)
 	}
 
-	if err := hpa.validatePath(normalized); err != nil {
+	if err := hpa.validatePathWithContext(ctx, normalized); err != nil {
 		utils.SafeLogger(hpa.logger).Debug(fmt.Sprintf("[HPA*] Refined path validation failed: %v", err))
 		return nil, fmt.Errorf("refined path invalid: %w", err)
 	}
@@ -273,7 +346,9 @@ func (hpa *hpaPathFinder) insertNode(ctx context.Context, pos models.V3) ([]*Abs
 
 	// Ensure cluster is built
 	if cluster.IsDirty() {
-		hpa.builder.BuildCluster(clusterID)
+		if _, err := hpa.builder.buildCluster(ctx, clusterID); err != nil {
+			return nil, func() {}
+		}
 	}
 
 	abstractGraph := hpa.builder.GetAbstractGraph()
@@ -395,12 +470,16 @@ func (hpa *hpaPathFinder) insertNode(ctx context.Context, pos models.V3) ([]*Abs
 			Cost: candidate.cost,
 			Path: candidate.path,
 		}
+		abstractGraph.mu.Lock()
 		entranceNode.Edges = append(entranceNode.Edges, reverseEdge)
+		abstractGraph.mu.Unlock()
 		addedEdges = append(addedEdges, entranceNode)
 	}
 
 	// Cleanup function to remove temporary node and reverse edges
 	cleanup := func() {
+		abstractGraph.mu.Lock()
+		defer abstractGraph.mu.Unlock()
 		// Remove reverse edges from entrance nodes
 		for _, entranceNode := range addedEdges {
 			newEdges := make([]*AbstractEdge, 0)
@@ -510,7 +589,9 @@ func (hpa *hpaPathFinder) refinePathThroughEntrance(ctx context.Context, abstrac
 					i+1, len(abstractPath), currentPos.X, currentPos.Y, currentPos.Z, nextPos.X, nextPos.Y, nextPos.Z, maxSteps))
 				return nil
 			}
+			hpa.builder.abstractGraph.mu.Lock()
 			edge.Path = path
+			hpa.builder.abstractGraph.mu.Unlock()
 			for _, step := range path.Steps {
 				allSteps = append(allSteps, step)
 			}
@@ -685,6 +766,10 @@ func reversePath(p *Path, newGoal models.V3) *Path {
 }
 
 func (hpa *hpaPathFinder) validatePath(path *Path) error {
+	return hpa.validatePathWithContext(context.Background(), path)
+}
+
+func (hpa *hpaPathFinder) validatePathWithContext(ctx context.Context, path *Path) error {
 	if path == nil || len(path.Steps) == 0 {
 		return fmt.Errorf("empty path")
 	}
@@ -695,6 +780,9 @@ func (hpa *hpaPathFinder) validatePath(path *Path) error {
 	utils.SafeLogger(hpa.logger).Debug(fmt.Sprintf("[hpaPathFinder.validatePath] validating path: %s", path.LogDetails(true)))
 	prev := path.StartPos
 	for i, step := range path.Steps {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if !hpa.isStepReachable(prev, step.Position) {
 			return fmt.Errorf("invalid step %d: from (%.0f,%.0f,%.0f) to (%.0f,%.0f,%.0f)",
 				i+1, prev.X, prev.Y, prev.Z, step.Position.X, step.Position.Y, step.Position.Z)
@@ -732,6 +820,17 @@ func intAbs(v int) int {
 }
 
 func (hpa *hpaPathFinder) buildClusterRegion(startClusterID, goalClusterID ClusterID) {
+	ctx, cancel := boundedHPAContext(context.Background())
+	defer cancel()
+	if hpa.builder.acquire(ctx) != nil {
+		return
+	}
+	defer hpa.builder.release()
+	hpa.builder.flushInvalidations()
+	_ = hpa.buildClusterRegionWithContext(ctx, startClusterID, goalClusterID)
+}
+
+func (hpa *hpaPathFinder) buildClusterRegionWithContext(ctx context.Context, startClusterID, goalClusterID ClusterID) error {
 	minX, maxX := orderedInts(startClusterID.X, goalClusterID.X)
 	minY, maxY := orderedInts(startClusterID.Y, goalClusterID.Y)
 	minZ, maxZ := orderedInts(startClusterID.Z, goalClusterID.Z)
@@ -741,7 +840,7 @@ func (hpa *hpaPathFinder) buildClusterRegion(startClusterID, goalClusterID Clust
 	if clusterCount > maxRegionClusters {
 		utils.SafeLogger(hpa.logger).Debug(fmt.Sprintf("[HPA*] Skipping region build for %d clusters (max %d); abstract graph may be incomplete",
 			clusterCount, maxRegionClusters))
-		return
+		return nil
 	}
 
 	minPos := models.V3{
@@ -754,7 +853,7 @@ func (hpa *hpaPathFinder) buildClusterRegion(startClusterID, goalClusterID Clust
 		Y: float64(maxY * hpa.clusterSize),
 		Z: float64(maxZ * hpa.clusterSize),
 	}
-	hpa.BuildClustersInRegion(minPos, maxPos)
+	return hpa.buildClustersInRegion(ctx, minPos, maxPos)
 }
 
 func orderedInts(a, b int) (int, int) {
@@ -856,7 +955,7 @@ func (hpa *hpaPathFinder) normalizePath(ctx context.Context, path *Path) (*Path,
 		}
 
 		// Check context cancellation periodically
-		if i%50 == 0 && ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 
@@ -961,7 +1060,9 @@ func (hpa *hpaPathFinder) refinePath(ctx context.Context, abstractPath []*Abstra
 			}
 
 			// Cache the path for future use
+			hpa.builder.abstractGraph.mu.Lock()
 			edge.Path = path
+			hpa.builder.abstractGraph.mu.Unlock()
 
 			for _, step := range path.Steps {
 				allSteps = append(allSteps, step)
@@ -1012,76 +1113,44 @@ func (hpa *hpaPathFinder) BuildClustersInRegion(minPos, maxPos models.V3) {
 	hpa.BuildClustersInRegionWithContext(context.Background(), minPos, maxPos)
 }
 
-// BuildClustersInRegionWithContext builds all clusters in a rectangular region with context support
-// Uses parallel goroutines for faster cluster building (2-4x speedup on multi-core systems)
+// BuildClustersInRegionWithContext builds a region under the lifecycle gate.
+// Builds are deliberately serialized with graph searches: entrance matching and
+// temporary edge cleanup require a consistent reusable graph. Low-level-only
+// FindPath calls remain concurrent; a future request-local graph can relax this.
 func (hpa *hpaPathFinder) BuildClustersInRegionWithContext(ctx context.Context, minPos, maxPos models.V3) error {
-	minClusterID := hpa.builder.GetClusterManager().GetClusterID(minPos)
-	maxClusterID := hpa.builder.GetClusterManager().GetClusterID(maxPos)
+	ctx, cancel := boundedHPAContext(ctx)
+	defer cancel()
+	if err := hpa.builder.acquire(ctx); err != nil {
+		return err
+	}
+	defer hpa.builder.release()
+	hpa.builder.flushInvalidations()
+	return hpa.buildClustersInRegion(ctx, minPos, maxPos)
+}
 
-	// Collect all cluster IDs to build
-	var clusterIDs []ClusterID
-	for x := minClusterID.X; x <= maxClusterID.X; x++ {
-		for y := minClusterID.Y; y <= maxClusterID.Y; y++ {
-			for z := minClusterID.Z; z <= maxClusterID.Z; z++ {
-				clusterIDs = append(clusterIDs, ClusterID{X: x, Y: y, Z: z})
+func (hpa *hpaPathFinder) buildClustersInRegion(ctx context.Context, minPos, maxPos models.V3) error {
+	minID := hpa.builder.clusterManager.GetClusterID(minPos)
+	maxID := hpa.builder.clusterManager.GetClusterID(maxPos)
+	for x := minID.X; x <= maxID.X; x++ {
+		for y := minID.Y; y <= maxID.Y; y++ {
+			for z := minID.Z; z <= maxID.Z; z++ {
+				if _, err := hpa.builder.buildCluster(ctx, ClusterID{X: x, Y: y, Z: z}); err != nil {
+					return err
+				}
 			}
 		}
 	}
+	return ctx.Err()
+}
 
-	totalClusters := len(clusterIDs)
-	utils.SafeLogger(hpa.logger).Debug(fmt.Sprintf("[HPA*] Building %d clusters in region %s to %s (parallel, %d workers)",
-		totalClusters, minClusterID.String(), maxClusterID.String(), runtime.NumCPU()))
+// Snapshot returns a detached graph after flushing queued world updates.
+func (hpa *hpaPathFinder) Snapshot(ctx context.Context) (KnownGraphSnapshot, error) {
+	return hpa.builder.Snapshot(ctx)
+}
 
-	startTime := time.Now()
-
-	// Use semaphore to limit concurrent goroutines
-	numWorkers := runtime.NumCPU()
-	sem := make(chan struct{}, numWorkers)
-
-	var wg sync.WaitGroup
-	var clustersBuilt int64
-	var mu sync.Mutex // Protects clustersBuilt counter
-
-	for _, id := range clusterIDs {
-		// Check context cancellation before starting new goroutine
-		select {
-		case <-ctx.Done():
-			utils.SafeLogger(hpa.logger).Debug(fmt.Sprintf("[HPA*] Cluster building cancelled after %d/%d clusters", clustersBuilt, totalClusters))
-			return ctx.Err()
-		default:
-		}
-
-		// Acquire semaphore slot
-		sem <- struct{}{}
-		wg.Add(1)
-
-		go func(clusterID ClusterID) {
-			defer wg.Done()
-			defer func() { <-sem }() // Release semaphore slot
-
-			// Check context inside goroutine
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
-
-			hpa.builder.BuildCluster(clusterID)
-
-			mu.Lock()
-			clustersBuilt++
-			mu.Unlock()
-		}(id)
-	}
-
-	// Wait for all goroutines to complete
-	wg.Wait()
-
-	elapsed := time.Since(startTime)
-	utils.SafeLogger(hpa.logger).Debug(fmt.Sprintf("[HPA*] Built %d clusters in %v (%.1f clusters/sec)",
-		clustersBuilt, elapsed, float64(clustersBuilt)/elapsed.Seconds()))
-
-	return nil
+// InvalidateChunk queues a load/unload notification without waiting for searches.
+func (hpa *hpaPathFinder) InvalidateChunk(pos models.ChunkPos) {
+	hpa.builder.InvalidateChunk(pos)
 }
 
 // GetBuilder returns the HPA builder for external access

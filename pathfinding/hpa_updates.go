@@ -1,6 +1,7 @@
 package pathfinding
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"time"
@@ -9,258 +10,193 @@ import (
 	"github.com/reallyoldfogie/mc-agent/utils"
 )
 
-// WorldUpdateHandler handles dynamic world changes for HPA*
+// WorldUpdateHandler coalesces world notifications. Callbacks only enqueue:
+// they never wait for a search, scan terrain, or build a cluster. Pending work
+// is flushed automatically before graph searches, builds, and snapshots.
 type WorldUpdateHandler struct {
-	builder *HPABuilder
-	logger  *slog.Logger
-
-	// Batching for initial load
-	batchMode      bool
+	builder        *HPABuilder
+	logger         *slog.Logger
 	batchMutex     sync.Mutex
-	dirtyBatch     map[ClusterID]bool
+	batchMode      bool
 	lastBatchFlush time.Time
-
-	// Configuration
-	batchInterval time.Duration // Flush batch after this interval
-	maxBatchSize  int           // Flush batch after this many clusters
 }
 
-// NewWorldUpdateHandler creates a new world update handler. Reuses
-// builder's own logger so log lines from both stay attributed to the same
-// agent without threading a separate logger through this constructor too.
 func NewWorldUpdateHandler(builder *HPABuilder) *WorldUpdateHandler {
 	logger := utils.SafeLogger(nil)
 	if builder != nil {
 		logger = utils.SafeLogger(builder.logger)
 	}
-	return &WorldUpdateHandler{
-		builder:        builder,
-		logger:         logger,
-		batchMode:      false,
-		dirtyBatch:     make(map[ClusterID]bool),
-		lastBatchFlush: time.Now(),
-		batchInterval:  time.Second, // Flush every 1 second
-		maxBatchSize:   100,         // Or after 100 cluster updates
-	}
+	return &WorldUpdateHandler{builder: builder, logger: logger, lastBatchFlush: time.Now()}
 }
 
-// EnableBatchMode enables batch mode for handling many updates efficiently
-// Use this during initial world load
 func (h *WorldUpdateHandler) EnableBatchMode() {
 	h.batchMutex.Lock()
 	defer h.batchMutex.Unlock()
-
 	h.batchMode = true
-	h.dirtyBatch = make(map[ClusterID]bool)
-	h.lastBatchFlush = time.Now()
-	utils.SafeLogger(h.logger).Debug("[HPA* Updates] batch mode enabled")
 }
 
-// DisableBatchMode disables batch mode and flushes any pending updates
 func (h *WorldUpdateHandler) DisableBatchMode() {
 	h.batchMutex.Lock()
-	defer h.batchMutex.Unlock()
-
 	h.batchMode = false
-	h.flushBatch()
-	utils.SafeLogger(h.logger).Debug("[HPA* Updates] batch mode disabled")
+	h.batchMutex.Unlock()
+	h.FlushBatch()
 }
 
-// OnBlockChange handles a single block change
 func (h *WorldUpdateHandler) OnBlockChange(pos models.V3) {
-	h.batchMutex.Lock()
-	defer h.batchMutex.Unlock()
-
-	// Get affected clusters (the cluster containing this block and potentially neighbors)
-	affectedClusters := h.getAffectedClusters(pos)
-
-	if h.batchMode {
-		// Add to batch
-		for _, clusterID := range affectedClusters {
-			h.dirtyBatch[clusterID] = true
-		}
-
-		// Check if we should flush
-		if len(h.dirtyBatch) >= h.maxBatchSize || time.Since(h.lastBatchFlush) >= h.batchInterval {
-			h.flushBatch()
-		}
-	} else {
-		// Immediate invalidation (but still lazy rebuild)
-		for _, clusterID := range affectedClusters {
-			h.builder.GetClusterManager().MarkClusterDirty(clusterID)
-
-			// Also remove affected edges from abstract graph
-			h.invalidateClusterEdges(clusterID)
-		}
+	if h.builder == nil {
+		return
 	}
+	h.builder.pendingMu.Lock()
+	h.builder.pendingClusters[h.builder.clusterManager.GetClusterID(pos)] = true
+	h.builder.pendingMu.Unlock()
 }
 
-// OnMultipleBlockChanges handles multiple block changes at once (more efficient)
 func (h *WorldUpdateHandler) OnMultipleBlockChanges(positions []models.V3) {
-	h.batchMutex.Lock()
-	defer h.batchMutex.Unlock()
-
-	affectedSet := make(map[ClusterID]bool)
-
-	// Collect all affected clusters
 	for _, pos := range positions {
-		clusters := h.getAffectedClusters(pos)
-		for _, id := range clusters {
-			affectedSet[id] = true
-		}
+		h.OnBlockChange(pos)
 	}
-
-	if h.batchMode {
-		// Add to batch
-		for clusterID := range affectedSet {
-			h.dirtyBatch[clusterID] = true
-		}
-
-		// Check if we should flush
-		if len(h.dirtyBatch) >= h.maxBatchSize || time.Since(h.lastBatchFlush) >= h.batchInterval {
-			h.flushBatch()
-		}
-	} else {
-		// Immediate invalidation
-		for clusterID := range affectedSet {
-			h.builder.GetClusterManager().MarkClusterDirty(clusterID)
-			h.invalidateClusterEdges(clusterID)
-		}
-	}
-
-	utils.SafeLogger(h.logger).Debug("[HPA* Updates] processed block changes", "changes", len(positions), "clusters", len(affectedSet))
 }
 
-// getAffectedClusters returns all clusters that might be affected by a block change
-// This includes the cluster containing the block AND neighbors if the block is on a boundary
-func (h *WorldUpdateHandler) getAffectedClusters(pos models.V3) []ClusterID {
-	cm := h.builder.GetClusterManager()
-	mainClusterID := cm.GetClusterID(pos)
-
-	affected := []ClusterID{mainClusterID}
-
-	// Check if block is on a cluster boundary
-	// If so, also invalidate adjacent clusters
-	cluster := cm.GetCluster(mainClusterID)
-
-	// Check each boundary (with small epsilon for floating point comparison)
-	epsilon := 0.01
-
-	// X boundaries
-	if pos.X-cluster.Bounds.MinX < epsilon {
-		// On west boundary
-		affected = append(affected, cm.GetAdjacentClusterID(mainClusterID, West))
+// OnChunkChange handles both load and unload after the world update is applied.
+// Chunk positions are column coordinates, not block or HPA cluster coordinates.
+func (h *WorldUpdateHandler) OnChunkChange(pos models.ChunkPos) {
+	if h.builder != nil {
+		h.builder.InvalidateChunk(pos)
 	}
-	if cluster.Bounds.MaxX-pos.X < epsilon+1.0 {
-		// On east boundary (MaxX is exclusive, so within 1 block)
-		affected = append(affected, cm.GetAdjacentClusterID(mainClusterID, East))
-	}
-
-	// Y boundaries
-	if pos.Y-cluster.Bounds.MinY < epsilon {
-		affected = append(affected, cm.GetAdjacentClusterID(mainClusterID, Down))
-	}
-	if cluster.Bounds.MaxY-pos.Y < epsilon+1.0 {
-		affected = append(affected, cm.GetAdjacentClusterID(mainClusterID, Up))
-	}
-
-	// Z boundaries
-	if pos.Z-cluster.Bounds.MinZ < epsilon {
-		affected = append(affected, cm.GetAdjacentClusterID(mainClusterID, North))
-	}
-	if cluster.Bounds.MaxZ-pos.Z < epsilon+1.0 {
-		affected = append(affected, cm.GetAdjacentClusterID(mainClusterID, South))
-	}
-
-	return affected
 }
 
-// flushBatch marks all batched clusters as dirty
-// Must be called with batchMutex held
-func (h *WorldUpdateHandler) flushBatch() {
-	if len(h.dirtyBatch) == 0 {
-		return
-	}
-
-	count := len(h.dirtyBatch)
-
-	// Mark all batched clusters as dirty
-	for clusterID := range h.dirtyBatch {
-		h.builder.GetClusterManager().MarkClusterDirty(clusterID)
-		h.invalidateClusterEdges(clusterID)
-	}
-
-	// Clear batch
-	h.dirtyBatch = make(map[ClusterID]bool)
-	h.lastBatchFlush = time.Now()
-
-	utils.SafeLogger(h.logger).Debug("[HPA* Updates] flushed batch", "clustersMarkedDirty", count)
+// InvalidateChunk queues a chunk without enumerating or creating 3D clusters.
+func (b *HPABuilder) InvalidateChunk(pos models.ChunkPos) {
+	b.pendingMu.Lock()
+	b.pendingChunks[pos] = true
+	b.pendingMu.Unlock()
 }
 
-// FlushBatch manually flushes the batch (thread-safe)
+// FlushBatch preserves the legacy synchronous entrypoint. Context-aware callers
+// should prefer FlushBatchWithContext.
 func (h *WorldUpdateHandler) FlushBatch() {
-	h.batchMutex.Lock()
-	defer h.batchMutex.Unlock()
-	h.flushBatch()
+	_ = h.FlushBatchWithContext(context.Background())
 }
 
-// invalidateClusterEdges removes edges involving this cluster from the abstract graph
-// This is more efficient than rebuilding the entire cluster immediately
-func (h *WorldUpdateHandler) invalidateClusterEdges(clusterID ClusterID) {
-	cm := h.builder.GetClusterManager()
-	cluster := cm.GetCluster(clusterID)
+func (h *WorldUpdateHandler) FlushBatchWithContext(ctx context.Context) error {
+	if h.builder == nil {
+		return nil
+	}
+	if err := h.builder.FlushInvalidations(ctx); err != nil {
+		return err
+	}
+	h.batchMutex.Lock()
+	h.lastBatchFlush = time.Now()
+	h.batchMutex.Unlock()
+	return nil
+}
 
-	if cluster == nil {
+func (b *HPABuilder) FlushInvalidations(ctx context.Context) error {
+	ctx, cancel := boundedHPAContext(ctx)
+	defer cancel()
+	if err := b.acquire(ctx); err != nil {
+		return err
+	}
+	defer b.release()
+	b.flushInvalidations()
+	return ctx.Err()
+}
+
+// flushInvalidations requires operation. Only existing clusters are invalidated:
+// chunk columns span every existing vertical band, and neighboring faces can
+// contain entrances/support/headroom affected by the update.
+func (b *HPABuilder) flushInvalidations() {
+	b.pendingMu.Lock()
+	dirty := b.pendingClusters
+	chunks := b.pendingChunks
+	b.pendingClusters = make(map[ClusterID]bool)
+	b.pendingChunks = make(map[models.ChunkPos]bool)
+	b.pendingMu.Unlock()
+	if len(dirty) == 0 && len(chunks) == 0 {
 		return
 	}
 
-	// Remove edges from abstract graph for this cluster's entrances
-	abstractGraph := h.builder.GetAbstractGraph()
-
-	for _, entrance := range cluster.Entrances {
-		// Find node for this entrance
-		if node, exists := abstractGraph.Nodes[entrance]; exists {
-			// Clear its edges (they'll be recomputed when cluster is rebuilt)
-			node.Edges = make([]*AbstractEdge, 0)
+	existing := b.clusterManager.ExistingClusters()
+	for _, cluster := range existing {
+		for chunk := range chunks {
+			minX, minZ := float64(chunk.X*16), float64(chunk.Z*16)
+			if cluster.Bounds.MinX < minX+16 && cluster.Bounds.MaxX > minX &&
+				cluster.Bounds.MinZ < minZ+16 && cluster.Bounds.MaxZ > minZ {
+				dirty[cluster.ID] = true
+				break
+			}
 		}
 	}
+
+	affected := make(map[ClusterID]bool, len(dirty)*7)
+	for clusterID := range dirty {
+		affected[clusterID] = true
+		for _, direction := range []Direction{North, South, East, West, Up, Down} {
+			affected[b.clusterManager.GetAdjacentClusterID(clusterID, direction)] = true
+		}
+	}
+	for _, cluster := range existing {
+		if affected[cluster.ID] {
+			// removeCluster drops every node this cluster owns (Entrance.Cluster1
+			// == cluster.ID) along with their edges, and also strips any
+			// surviving node's edge that pointed at one of those removed nodes
+			// (see AbstractGraph.removeNode). Since affected already includes
+			// every dirty cluster's 6 neighbors, and an AbstractEdge only ever
+			// connects a cluster's own entrances to each other or to a directly
+			// adjacent cluster's, no edge.Path can survive this loop while still
+			// crossing terrain the invalidation actually touched - a separate
+			// graph-wide edge.Path sweep after this loop would only re-clear
+			// caches on untouched clusters for no correctness benefit.
+			b.abstractGraph.removeCluster(cluster.ID)
+			cluster.Clear()
+		} else {
+			// Low-level refinement is not constrained to the cluster bounds.
+			// Discard its detailed caches even outside the changed cluster.
+			cluster.mu.Lock()
+			cluster.InternalPaths = make(map[EntranceKey]*Path)
+			cluster.mu.Unlock()
+		}
+	}
+	b.movementValidator.ResetBlockCache()
 }
 
-// GetStats returns statistics about the update handler
+// Snapshot flushes queued invalidations and returns only detached known graph
+// data. It does not build new clusters or expose temporary search nodes.
+func (b *HPABuilder) Snapshot(ctx context.Context) (KnownGraphSnapshot, error) {
+	ctx, cancel := boundedHPAContext(ctx)
+	defer cancel()
+	if err := b.acquire(ctx); err != nil {
+		return KnownGraphSnapshot{}, err
+	}
+	defer b.release()
+	b.flushInvalidations()
+	return b.abstractGraph.snapshot(), ctx.Err()
+}
+
 func (h *WorldUpdateHandler) GetStats() map[string]any {
 	h.batchMutex.Lock()
 	defer h.batchMutex.Unlock()
-
+	pending := 0
+	if h.builder != nil {
+		h.builder.pendingMu.Lock()
+		pending = len(h.builder.pendingClusters) + len(h.builder.pendingChunks)
+		h.builder.pendingMu.Unlock()
+	}
 	return map[string]any{
-		"batch_mode":         h.batchMode,
-		"pending_batch_size": len(h.dirtyBatch),
-		"time_since_flush":   time.Since(h.lastBatchFlush).Seconds(),
+		"batch_mode": h.batchMode, "pending_batch_size": pending,
+		"time_since_flush": time.Since(h.lastBatchFlush).Seconds(),
 	}
 }
 
-// RebuildDirtyCluster rebuilds a single cluster if it's dirty
-// This is called lazily when pathfinding needs the cluster
 func (h *WorldUpdateHandler) RebuildDirtyCluster(clusterID ClusterID) {
-	cm := h.builder.GetClusterManager()
-	cluster := cm.GetCluster(clusterID)
-
-	if cluster.Dirty {
-		utils.SafeLogger(h.logger).Debug("[HPA* Updates] lazy rebuilding dirty cluster", "cluster", clusterID.String())
+	if h.builder != nil {
 		h.builder.BuildCluster(clusterID)
 	}
 }
 
-// ClearOldClusters removes clusters that haven't been used recently (LRU eviction)
-func (h *WorldUpdateHandler) ClearOldClusters(maxClusters int) {
-	// TODO: Implement LRU eviction when memory management is needed
-	// For now, clusters remain in memory
-	// This could track last access time and evict least recently used clusters
-}
+// ClearOldClusters is retained for compatibility; eviction is not implemented.
+func (h *WorldUpdateHandler) ClearOldClusters(maxClusters int) {}
 
-// Reset discards all built HPA* state and re-enables batch mode (the same
-// mode used for the initial world load), since a dimension change is
-// followed by exactly that: a burst of fresh chunk loads for the new
-// dimension. Called on ClientboundRespawn.
 func (h *WorldUpdateHandler) Reset() {
 	if h.builder != nil {
 		h.builder.Reset()

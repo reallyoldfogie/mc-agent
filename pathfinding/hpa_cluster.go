@@ -14,6 +14,17 @@ type ClusterID struct {
 	X, Y, Z int
 }
 
+// ExistingClusters returns a detached list without creating any clusters.
+func (cm *ClusterManager) ExistingClusters() []*Cluster {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+	clusters := make([]*Cluster, 0, len(cm.clusters))
+	for _, cluster := range cm.clusters {
+		clusters = append(clusters, cluster)
+	}
+	return clusters
+}
+
 // String returns a string representation of the cluster ID
 func (id ClusterID) String() string {
 	return fmt.Sprintf("Cluster(%d,%d,%d)", id.X, id.Y, id.Z)
@@ -138,6 +149,8 @@ func NewCluster(id ClusterID, clusterSize int) *Cluster {
 
 // String returns a string representation of the cluster
 func (c *Cluster) String() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	return fmt.Sprintf("%s %s [%d entrances, %d paths]",
 		c.ID.String(), c.Bounds.String(),
 		len(c.Entrances), len(c.InternalPaths))

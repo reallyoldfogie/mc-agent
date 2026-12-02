@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/reallyoldfogie/mc-agent/models"
 	"github.com/reallyoldfogie/mc-agent/utils"
@@ -20,15 +21,42 @@ type HPABuilder struct {
 	DebugViz           *HPADebugVisualizer
 	logger             *slog.Logger
 
-	// buildMu protects concurrent cluster building
-	buildMu sync.Mutex
-	// building maps a cluster currently being built to a channel that
-	// BuildCluster closes when that build finishes, so a second goroutine
-	// wanting the same cluster can block on it instead of busy-polling
-	// IsDirty - see BuildCluster's own comment for why that distinction
-	// matters.
-	building map[ClusterID]chan struct{}
+	// operation serializes reusable graph operations, including temporary-node
+	// lifetime and refinement. Short low-level-only searches do not take it.
+	// Unlike a mutex, waiting for this gate respects a request deadline.
+	operation       chan struct{}
+	pendingMu       sync.Mutex
+	pendingClusters map[ClusterID]bool
+	pendingChunks   map[models.ChunkPos]bool
 }
+
+type hpaTimeout time.Duration
+
+// Legacy entrypoints without a deadline still have a finite safety bound.
+// Foreground/background navigation supplies its own shorter planning context.
+const defaultHPATimeout hpaTimeout = hpaTimeout(30 * time.Second)
+
+func boundedHPAContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, time.Duration(defaultHPATimeout))
+}
+
+func (b *HPABuilder) acquire(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case b.operation <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			b.release()
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (b *HPABuilder) release() { <-b.operation }
 
 // NewHPABuilder creates a new HPA* builder
 func NewHPABuilder(world models.World, shapeMgr models.BlockShapeManager, lowLevelPathfinder models.PathFinder, clusterSize int, logger *slog.Logger) *HPABuilder {
@@ -43,70 +71,82 @@ func NewHPABuilder(world models.World, shapeMgr models.BlockShapeManager, lowLev
 		abstractGraph:      abstractGraph,
 		movementValidator:  NewMovementValidator(world, shapeMgr, logger),
 		logger:             logger,
-		building:           make(map[ClusterID]chan struct{}),
+		operation:          make(chan struct{}, 1),
+		pendingClusters:    make(map[ClusterID]bool),
+		pendingChunks:      make(map[models.ChunkPos]bool),
 	}
 }
 
 // BuildCluster builds a single cluster: finds entrances and computes internal paths
-// Thread-safe: can be called concurrently from multiple goroutines
+// Thread-safe: can be called concurrently from multiple goroutines.
+//
+// This legacy signature has no error return, so the old contract was to always
+// hand back a built cluster. BuildClusterWithContext can leave the cluster dirty
+// (gate contention or cancellation past its own bounded timeout); retry a few
+// times rather than silently handing that dirty/cleared cluster back as if it
+// were built.
 func (b *HPABuilder) BuildCluster(clusterID ClusterID) *Cluster {
+	const maxAttempts = 3
+	var cluster *Cluster
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		built, err := b.BuildClusterWithContext(context.Background(), clusterID)
+		if built != nil {
+			cluster = built
+		} else {
+			cluster = b.clusterManager.GetCluster(clusterID)
+		}
+		if err == nil && !cluster.IsDirty() {
+			return cluster
+		}
+	}
+	utils.SafeLogger(b.logger).Warn("[HPABuilder] BuildCluster giving up with cluster still dirty", "cluster", clusterID.String())
+	return cluster
+}
+
+// BuildClusterWithContext waits and builds within the caller's deadline.
+// Cancellation leaves the cluster dirty and removes partially published nodes.
+func (b *HPABuilder) BuildClusterWithContext(ctx context.Context, clusterID ClusterID) (*Cluster, error) {
+	ctx, cancel := boundedHPAContext(ctx)
+	defer cancel()
+	if err := b.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer b.release()
+	b.flushInvalidations()
+	return b.buildCluster(ctx, clusterID)
+}
+
+// buildCluster requires operation to be held by the caller.
+func (b *HPABuilder) buildCluster(ctx context.Context, clusterID ClusterID) (*Cluster, error) {
 	cluster := b.clusterManager.GetCluster(clusterID)
 
 	// Fast path: check if already built (uses RLock inside IsDirty)
 	if !cluster.IsDirty() {
-		return cluster
+		return cluster, ctx.Err()
 	}
 
-	// Acquire build lock to prevent concurrent builds of the same cluster
-	b.buildMu.Lock()
-
-	// Double-check after acquiring lock
-	if !cluster.IsDirty() {
-		b.buildMu.Unlock()
-		return cluster
+	if err := ctx.Err(); err != nil {
+		return cluster, err
 	}
-
-	// Check if another goroutine is already building this cluster
-	if done, building := b.building[clusterID]; building {
-		b.buildMu.Unlock()
-		// Block until the in-progress build finishes, rather than
-		// busy-polling IsDirty in a tight loop: under contention (several
-		// bots needing nearby clusters at the same time, e.g. right after
-		// a batch of episode resets marks many clusters dirty at once),
-		// every waiter spinning like that burns a full core on RWMutex
-		// churn instead of actually waiting, which starves the one
-		// goroutine doing the real work and makes every waiter wait even
-		// longer. Found live via pprof: this exact loop was over 40% of a
-		// training run's total CPU time. done is closed only after
-		// SetDirty(false) below has already run (same goroutine,
-		// sequential), so every waiter it wakes sees a clean cluster with
-		// no need to re-check IsDirty itself.
-		<-done
-		return cluster
-	}
-
-	// Mark as building, and let any concurrent BuildCluster(clusterID)
-	// calls block on this channel instead of polling.
-	done := make(chan struct{})
-	b.building[clusterID] = done
-	b.buildMu.Unlock()
-
-	// Ensure we clean up the building entry and wake any waiters when done,
-	// on every exit path (including a panic unwinding through here).
 	defer func() {
-		b.buildMu.Lock()
-		delete(b.building, clusterID)
-		b.buildMu.Unlock()
-		close(done)
+		if cluster.IsDirty() {
+			b.abstractGraph.removeCluster(clusterID)
+			cluster.Clear()
+		}
 	}()
 
 	utils.SafeLogger(b.logger).Debug("[HPABuilder] building cluster", "cluster", cluster.String())
 
 	// Clear old data
+	b.abstractGraph.removeCluster(clusterID)
 	cluster.Clear()
+	b.movementValidator.ResetBlockCache()
 
-	// Phase 1: Find entrances on all 6 faces
-	entrances := b.findEntrances(cluster)
+	// Find entrances on all six faces.
+	entrances := b.findEntrancesWithContext(ctx, cluster)
+	if err := ctx.Err(); err != nil {
+		return cluster, err
+	}
 
 	// Group contiguous entrances to reduce entrance count
 	groupedEntrances := groupEntrances(entrances)
@@ -128,29 +168,38 @@ func (b *HPABuilder) BuildCluster(clusterID ClusterID) *Cluster {
 
 	// Visualize entrances
 	if b.DebugViz != nil && b.DebugViz.IsEnabled() {
-		b.DebugViz.VisualizeEntrances(context.Background(), groupedEntrances)
+		b.DebugViz.VisualizeEntrances(ctx, groupedEntrances)
 	}
 
-	// Phase 2: Compute internal paths between entrances
+	// Internal paths are refined lazily.
 	b.computeInternalPaths(cluster)
 
 	utils.SafeLogger(b.logger).Debug("[HPABuilder] computed internal paths", "count", len(cluster.InternalPaths), "cluster", cluster.ID.String())
 
-	// Phase 3: Add edges to abstract graph
-	b.addClusterToAbstractGraph(cluster)
+	b.addClusterToAbstractGraphWithContext(ctx, cluster)
+	if err := ctx.Err(); err != nil {
+		return cluster, err
+	}
 
 	cluster.SetDirty(false)
-	return cluster
+	return cluster, nil
 }
 
 // findEntrances scans all 6 faces of a cluster to find entrance points
 func (b *HPABuilder) findEntrances(cluster *Cluster) []*Entrance {
+	return b.findEntrancesWithContext(context.Background(), cluster)
+}
+
+func (b *HPABuilder) findEntrancesWithContext(ctx context.Context, cluster *Cluster) []*Entrance {
 	var entrances []*Entrance
 
 	// Check all 6 directions
 	directions := []Direction{North, South, East, West, Up, Down}
 	for _, direction := range directions {
-		faceEntrances := b.scanBoundaryFace(cluster, direction)
+		if ctx.Err() != nil {
+			return nil
+		}
+		faceEntrances := b.scanBoundaryFaceWithContext(ctx, cluster, direction)
 		entrances = append(entrances, faceEntrances...)
 	}
 
@@ -159,6 +208,10 @@ func (b *HPABuilder) findEntrances(cluster *Cluster) []*Entrance {
 
 // scanBoundaryFace scans one face of a cluster boundary for walkable connections
 func (b *HPABuilder) scanBoundaryFace(cluster *Cluster, direction Direction) []*Entrance {
+	return b.scanBoundaryFaceWithContext(context.Background(), cluster, direction)
+}
+
+func (b *HPABuilder) scanBoundaryFaceWithContext(ctx context.Context, cluster *Cluster, direction Direction) []*Entrance {
 	var entrances []*Entrance
 
 	// Get the adjacent cluster ID
@@ -167,17 +220,17 @@ func (b *HPABuilder) scanBoundaryFace(cluster *Cluster, direction Direction) []*
 	// Determine which face to scan based on direction
 	switch direction {
 	case North: // -Z face
-		entrances = b.scanZFace(cluster, adjacentClusterID, cluster.Bounds.MinZ, direction)
+		entrances = b.scanZFaceWithContext(ctx, cluster, adjacentClusterID, cluster.Bounds.MinZ, direction)
 	case South: // +Z face
-		entrances = b.scanZFace(cluster, adjacentClusterID, cluster.Bounds.MaxZ-1, direction)
+		entrances = b.scanZFaceWithContext(ctx, cluster, adjacentClusterID, cluster.Bounds.MaxZ-1, direction)
 	case East: // +X face
-		entrances = b.scanXFace(cluster, adjacentClusterID, cluster.Bounds.MaxX-1, direction)
+		entrances = b.scanXFaceWithContext(ctx, cluster, adjacentClusterID, cluster.Bounds.MaxX-1, direction)
 	case West: // -X face
-		entrances = b.scanXFace(cluster, adjacentClusterID, cluster.Bounds.MinX, direction)
+		entrances = b.scanXFaceWithContext(ctx, cluster, adjacentClusterID, cluster.Bounds.MinX, direction)
 	case Up: // +Y face
-		entrances = b.scanYFace(cluster, adjacentClusterID, cluster.Bounds.MaxY-1, direction)
+		entrances = b.scanYFaceWithContext(ctx, cluster, adjacentClusterID, cluster.Bounds.MaxY-1, direction)
 	case Down: // -Y face
-		entrances = b.scanYFace(cluster, adjacentClusterID, cluster.Bounds.MinY, direction)
+		entrances = b.scanYFaceWithContext(ctx, cluster, adjacentClusterID, cluster.Bounds.MinY, direction)
 	}
 
 	return entrances
@@ -185,11 +238,21 @@ func (b *HPABuilder) scanBoundaryFace(cluster *Cluster, direction Direction) []*
 
 // scanXFace scans an X-aligned face (East or West)
 func (b *HPABuilder) scanXFace(cluster *Cluster, adjacentClusterID ClusterID, x float64, direction Direction) []*Entrance {
+	return b.scanXFaceWithContext(context.Background(), cluster, adjacentClusterID, x, direction)
+}
+
+func (b *HPABuilder) scanXFaceWithContext(ctx context.Context, cluster *Cluster, adjacentClusterID ClusterID, x float64, direction Direction) []*Entrance {
 	var entrances []*Entrance
 
 	// Scan the YZ plane at this X coordinate
 	for yInt := int(cluster.Bounds.MinY); yInt < int(cluster.Bounds.MaxY); yInt++ {
 		for z := cluster.Bounds.MinZ; z < cluster.Bounds.MaxZ; z++ {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
 			// Check both sides of the boundary for standing surfaces
 			// Side 1 (current cluster)
 			blockPos1 := models.V3{X: x, Y: float64(yInt), Z: z}
@@ -276,6 +339,10 @@ func (b *HPABuilder) scanXFace(cluster *Cluster, adjacentClusterID ClusterID, x 
 
 // scanYFace scans a Y-aligned face (Up or Down)
 func (b *HPABuilder) scanYFace(cluster *Cluster, adjacentClusterID ClusterID, y float64, direction Direction) []*Entrance {
+	return b.scanYFaceWithContext(context.Background(), cluster, adjacentClusterID, y, direction)
+}
+
+func (b *HPABuilder) scanYFaceWithContext(ctx context.Context, cluster *Cluster, adjacentClusterID ClusterID, y float64, direction Direction) []*Entrance {
 	var entrances []*Entrance
 
 	// Scan the XZ plane at this Y coordinate
@@ -344,11 +411,18 @@ func (b *HPABuilder) scanYFace(cluster *Cluster, adjacentClusterID ClusterID, y 
 
 // scanZFace scans a Z-aligned face (North or South)
 func (b *HPABuilder) scanZFace(cluster *Cluster, adjacentClusterID ClusterID, z float64, direction Direction) []*Entrance {
+	return b.scanZFaceWithContext(context.Background(), cluster, adjacentClusterID, z, direction)
+}
+
+func (b *HPABuilder) scanZFaceWithContext(ctx context.Context, cluster *Cluster, adjacentClusterID ClusterID, z float64, direction Direction) []*Entrance {
 	var entrances []*Entrance
 
 	// Scan the XY plane at this Z coordinate
 	for x := cluster.Bounds.MinX; x < cluster.Bounds.MaxX; x++ {
 		for yInt := int(cluster.Bounds.MinY); yInt < int(cluster.Bounds.MaxY); yInt++ {
+			if ctx.Err() != nil {
+				return nil
+			}
 			// Check both sides of the boundary for standing surfaces
 			// Side 1 (current cluster)
 			blockPos1 := models.V3{X: x, Y: float64(yInt), Z: z}
@@ -474,6 +548,12 @@ func (b *HPABuilder) computeInternalPaths(cluster *Cluster) {
 
 // getOrComputeInternalPath returns a cached path or computes it on-demand
 func (b *HPABuilder) getOrComputeInternalPath(cluster *Cluster, from, to *Entrance) *Path {
+	ctx, cancel := boundedHPAContext(context.Background())
+	defer cancel()
+	return b.getOrComputeInternalPathWithContext(ctx, cluster, from, to)
+}
+
+func (b *HPABuilder) getOrComputeInternalPathWithContext(ctx context.Context, cluster *Cluster, from, to *Entrance) *Path {
 	// Check cache first
 	if path := cluster.GetInternalPath(from, to); path != nil {
 		return path
@@ -483,7 +563,7 @@ func (b *HPABuilder) getOrComputeInternalPath(cluster *Cluster, from, to *Entran
 	start := from.Pos1
 	goal := to.Pos1
 
-	path, err := b.lowLevelPathfinder.FindPath(context.Background(), start, goal, 500)
+	path, err := b.lowLevelPathfinder.FindPath(ctx, start, goal, 500)
 	if err != nil || !path.Found {
 		return nil
 	}
@@ -529,9 +609,21 @@ func (b *HPABuilder) pathWithinCluster(path *Path, cluster *Cluster) bool {
 
 // addClusterToAbstractGraph adds a cluster's entrances to the abstract graph
 func (b *HPABuilder) addClusterToAbstractGraph(cluster *Cluster) {
+	ctx, cancel := boundedHPAContext(context.Background())
+	defer cancel()
+	b.addClusterToAbstractGraphWithContext(ctx, cluster)
+}
+
+func (b *HPABuilder) addClusterToAbstractGraphWithContext(ctx context.Context, cluster *Cluster) {
+	for _, entrance := range cluster.Entrances {
+		b.abstractGraph.GetOrCreateNode(entrance)
+	}
 	// Add edges between all entrance pairs (with nil paths for lazy computation)
 	// Cost estimate: straight-line distance
 	for i, from := range cluster.Entrances {
+		if ctx.Err() != nil {
+			return
+		}
 		for j := i + 1; j < len(cluster.Entrances); j++ {
 			to := cluster.Entrances[j]
 
@@ -572,7 +664,7 @@ func (b *HPABuilder) addClusterToAbstractGraph(cluster *Cluster) {
 			if entrance.Matches(adjEntrance) {
 				// Compute actual path between the two entrance positions
 				// (handles stairs, ladders, etc.)
-				forwardPath, err := b.lowLevelPathfinder.FindPath(context.Background(), entrance.Pos1, entrance.Pos2, 50)
+				forwardPath, err := b.lowLevelPathfinder.FindPath(ctx, entrance.Pos1, entrance.Pos2, 50)
 				if err == nil && forwardPath.Found {
 					// Add bidirectional edges with actual paths
 					reversePath := b.reversePath(forwardPath)
@@ -602,15 +694,16 @@ func (b *HPABuilder) GetAbstractGraph() *AbstractGraph {
 // on a dimension change: the Overworld/Nether/End all reuse the same X/Z/Y
 // coordinate space, so without this, HPA* would silently answer pathfinding
 // queries in the new dimension with cluster/entrance data built against the
-// dimension just left. Safe to call concurrently with in-flight builds —
-// clusterManager and abstractGraph each clear their own map under their own
-// existing lock rather than being replaced, so any build already holding a
-// reference to either keeps working against the now-emptied instance.
+// dimension just left. Reset joins in-flight graph operations before clearing,
+// so an old build cannot repopulate the cleared graph after Reset returns.
 func (b *HPABuilder) Reset() {
-	b.buildMu.Lock()
-	b.building = make(map[ClusterID]chan struct{})
-	b.buildMu.Unlock()
-
+	_ = b.acquire(context.Background())
+	defer b.release()
+	b.pendingMu.Lock()
+	b.pendingClusters = make(map[ClusterID]bool)
+	b.pendingChunks = make(map[models.ChunkPos]bool)
+	b.pendingMu.Unlock()
 	b.clusterManager.Clear()
 	b.abstractGraph.Clear()
+	b.movementValidator.ResetBlockCache()
 }
