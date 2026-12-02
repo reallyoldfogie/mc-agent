@@ -54,9 +54,9 @@ type epeaNode struct {
 	// whose own doc comment explains the bug this avoids.
 	mineTargets []models.V3
 	gCost       float64
-	hCost    float64
-	fCost    float64
-	index    int
+	hCost       float64
+	fCost       float64
+	index       int
 	// neighbors caches this node's GetPossibleMoves result, computed lazily
 	// the first time the node is expanded. EPEA* re-expands a node (pushes it
 	// back onto OPEN) whenever it still has ungenerated successors; without
@@ -207,6 +207,12 @@ func (pf *epeaStarPathFinder) FindPath(ctx context.Context, start, goal models.V
 	// EPEA* main loop
 	for openSet.Len() > 0 {
 		stepsProcessed++
+		if err := ctx.Err(); err != nil {
+			return &Path{StartPos: start, GoalPos: goal}, err
+		}
+		if !consumeExpansion(ctx) {
+			return nil, models.ErrNavigationBudget
+		}
 
 		// Check context cancellation periodically to reduce overhead
 		if stepsProcessed%pf.contextCheckFreq == 0 {

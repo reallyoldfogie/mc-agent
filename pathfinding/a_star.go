@@ -260,6 +260,12 @@ func (pf *aStarPathFinder) FindPath(ctx context.Context, start, goal models.V3, 
 	// A* main loop
 	for openSet.Len() > 0 {
 		stepsProcessed++
+		if err := ctx.Err(); err != nil {
+			return &Path{StartPos: start, GoalPos: goal}, err
+		}
+		if !consumeExpansion(ctx) {
+			return nil, models.ErrNavigationBudget
+		}
 
 		// Check context cancellation periodically to reduce overhead
 		if stepsProcessed%pf.contextCheckFreq == 0 {

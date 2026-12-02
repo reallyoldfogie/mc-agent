@@ -55,9 +55,9 @@ type bidirNode struct {
 	// pre-existing architectural split this fix doesn't attempt to close.
 	mineTargets []models.V3
 	gCost       float64 // Cost from search origin to this node
-	hCost    float64 // Heuristic cost to target
-	fCost    float64 // gCost + hCost
-	index    int     // Index in the priority queue
+	hCost       float64 // Heuristic cost to target
+	fCost       float64 // gCost + hCost
+	index       int     // Index in the priority queue
 }
 
 // bidirNodeHeap implements heap.Interface for bidirectional A* priority queue
@@ -206,6 +206,12 @@ func (pf *bidirAStarPathFinder) FindPath(ctx context.Context, start, goal models
 	// Bidirectional A* main loop - alternate between forward and backward
 	for forwardOpen.Len() > 0 || backwardOpen.Len() > 0 {
 		stepsProcessed++
+		if err := ctx.Err(); err != nil {
+			return &Path{StartPos: start, GoalPos: goal}, err
+		}
+		if !consumeExpansion(ctx) {
+			return nil, models.ErrNavigationBudget
+		}
 
 		// Check context cancellation periodically
 		if stepsProcessed%pf.contextCheckFreq == 0 {
