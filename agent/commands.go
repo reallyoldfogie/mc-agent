@@ -217,6 +217,9 @@ func (a *agent) followPath(ctx context.Context, path *models.Path) error {
 
 // pathfindAndFollow computes and follows a path from start to goal
 func (a *agent) pathfindAndFollow(ctx context.Context, start, goal models.V3) error {
+	if planner, supported := a.pathfind.(models.SegmentPathFinder); supported && !a.cfg.Navigation.Disabled {
+		return a.navigateSegments(ctx, planner, start, goal)
+	}
 	a.logf("[pathfindAndFollow] From (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f)",
 		start.X, start.Y, start.Z, goal.X, goal.Y, goal.Z)
 

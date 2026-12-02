@@ -320,7 +320,15 @@ type agent struct {
 	slots      SlotResolver
 
 	// HPA* dynamic world updates
-	hpaUpdateHandler *pathfinding.WorldUpdateHandler
+	hpaUpdateHandler   *pathfinding.WorldUpdateHandler
+	navigationMu       sync.Mutex
+	navigationSerial   sync.Mutex
+	navigationCancel   context.CancelFunc
+	navigationContext  context.Context
+	navigationID       uint64
+	navigationEvents   chan models.ChunkPos
+	navigationInterest map[models.ChunkPos]bool
+	navigationStats    models.NavigationStatistics
 
 	// container/inventory system
 	containerHelper ContainerHelper
@@ -1044,7 +1052,9 @@ func (a *agent) Init(ctx context.Context) error {
 				distance := snappedStart.DistanceTo(snappedGoal)
 				maxSteps := max(int(distance*150), 10000)
 
-				path, err := lowLevelPathfinder.FindPath(context.Background(), snappedStart, snappedGoal, maxSteps)
+				recoveryCtx, recoveryCancel := a.navigationRecoveryContext()
+				defer recoveryCancel()
+				path, err := lowLevelPathfinder.FindPath(recoveryCtx, snappedStart, snappedGoal, maxSteps)
 				if err != nil {
 					a.logf("[Agent %s] Stuck recovery pathfinding failed: %v", a.cfg.Name, err)
 					return nil
@@ -1148,6 +1158,9 @@ func (a *agent) Init(ctx context.Context) error {
 			a.logger,
 		)
 		a.pathfind = vehicleAwarePathfinder
+		if !a.cfg.Navigation.Disabled {
+			a.pathfind = pathfinding.NewSegmentPlanner(vehicleAwarePathfinder, hpaPathfinder, a.worldMgr, shapeMgr, a.cfg.Navigation, a.cfg.PathfinderGoalRadius, a.logger)
+		}
 
 		// Wire in the carried-boat check (see
 		// docs/plans/WATER_TRAVERSAL_PATHFINDING_PLAN.md's Item 8) so the

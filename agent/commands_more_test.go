@@ -175,9 +175,11 @@ func (f *fakeMoveExec) EnterManualMode() error {
 	f.mu.Unlock()
 
 	// Start a goroutine to simulate physics ticks
+	started := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(50 * time.Millisecond)
 		defer ticker.Stop()
+		close(started)
 
 		for {
 			select {
@@ -202,6 +204,7 @@ func (f *fakeMoveExec) EnterManualMode() error {
 			}
 		}
 	}()
+	<-started
 
 	return nil
 }
@@ -467,11 +470,9 @@ func TestCommand_MoveForward_SmallStep(t *testing.T) {
 	fm := &fakeMoveExec{agent: agent}
 	agent.SetMovementExecutor(fm)
 	agent.handleChatCommand("moveForward 0.1")
-	time.Sleep(70 * time.Millisecond) // allow one step
+	require.Eventually(t, func() bool { return len(fm.PosCalls()) > 0 }, 2*time.Second, time.Millisecond)
 	posCalls := fm.PosCalls()
-	if len(posCalls) == 0 {
-		t.Fatalf("expected a SendPosition call")
-	}
+	require.NotEmpty(t, posCalls)
 	got := posCalls[len(posCalls)-1]
 	// With physics-based movement, expect forward movement (positive z) in the 0.1-0.3 range
 	// (one tick of ~0.215 blocks/tick movement towards the target)

@@ -2174,6 +2174,7 @@ func (a *agent) onLogin(p pk.Packet) error {
 // via packets that never arrive. Unlike onLogin, this does not carry a new
 // entity ID (the connection and entity stay the same).
 func (a *agent) onRespawn(p pk.Packet) error {
+	a.cancelNavigation()
 	if a.versionHandler == nil {
 		return fmt.Errorf("missing version handler")
 	}
@@ -2771,6 +2772,10 @@ func (a *agent) worldPacketHandlers() []bot.PacketHandler {
 				}
 				a.logf("[Agent %s] Block update at (%d, %d, %d) -> state %d", a.cfg.Name, x, y, z, blockStateID)
 				a.mcAgentWorld.HandleBlockUpdate(x, y, z, blockStateID)
+				if a.hpaUpdateHandler != nil {
+					a.hpaUpdateHandler.OnBlockChange(models.V3{X: float64(x), Y: float64(y), Z: float64(z)})
+				}
+				a.notifyNavigationWorldChange(models.ChunkPos{X: int32(x) >> 4, Z: int32(z) >> 4})
 				// A real-time, post-load block change this agent's own
 				// connection just observed — keeps world memory accurate
 				// regardless of what caused the change (see
@@ -2789,6 +2794,14 @@ func (a *agent) worldPacketHandlers() []bot.PacketHandler {
 					return nil // Ignore parse errors
 				}
 				a.mcAgentWorld.HandleSectionBlocksUpdate(blocks)
+				changedPositions := make([]models.V3, 0, len(blocks))
+				for _, block := range blocks {
+					changedPositions = append(changedPositions, models.V3{X: float64(block.X), Y: float64(block.Y), Z: float64(block.Z)})
+					a.notifyNavigationWorldChange(models.ChunkPos{X: int32(block.X) >> 4, Z: int32(block.Z) >> 4})
+				}
+				if a.hpaUpdateHandler != nil {
+					a.hpaUpdateHandler.OnMultipleBlockChanges(changedPositions)
+				}
 				for _, b := range blocks {
 					a.observeBlockChange(int(b.X), int(b.Y), int(b.Z), uint32(b.BlockStateID))
 				}

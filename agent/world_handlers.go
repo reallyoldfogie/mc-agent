@@ -4,24 +4,22 @@ import (
 	"github.com/reallyoldfogie/mc-agent/models"
 )
 
-// onChunkLoad logs chunk load events. In future this can update internal world state.
+// onChunkLoad runs after the world manager has applied the chunk payload.
 func (a *agent) onChunkLoad(pos models.ChunkPos) error {
+	if a.hpaUpdateHandler != nil {
+		a.hpaUpdateHandler.OnChunkChange(pos)
+	}
+	a.notifyNavigationWorldChange(pos)
 	a.logf("[onChunkLoad %s] Loaded chunk: %#v", a.cfg.Name, pos)
-	// If we later inject and expose a concrete world, we can dump details.
-	// Placeholder: no internal world stored yet.
-	//spew.Dump(pos)
-
-	// Note: HPA* update handler uses automatic batch flushing
-	// Batch mode is always enabled - it flushes automatically after:
-	// - 1 second of inactivity, OR
-	// - 100 cluster updates accumulated
-	// This handles both initial load and dynamic chunk loading during movement
-
 	return nil
 }
 
-// onChunkUnload logs chunk unload events.
+// onChunkUnload revokes cached topology and wakes relevant continuations.
 func (a *agent) onChunkUnload(pos models.ChunkPos) error {
+	if a.hpaUpdateHandler != nil {
+		a.hpaUpdateHandler.OnChunkChange(pos)
+	}
+	a.notifyNavigationWorldChange(pos)
 	a.logf("[onChunkUnload %s] Unload chunk: %#v", a.cfg.Name, pos)
 	return nil
 }
