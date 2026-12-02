@@ -209,6 +209,12 @@ func (pe *PhysicsMovementExecutor) sendPositionUpdate() {
 
 // SetPath sets a new navigation path for the physics executor to follow.
 func (pe *PhysicsMovementExecutor) SetPath(path *pathfinding.Path) error {
+	pe.navigationMu.Lock()
+	defer pe.navigationMu.Unlock()
+	return pe.setPathLocked(path)
+}
+
+func (pe *PhysicsMovementExecutor) setPathLocked(path *pathfinding.Path) error {
 	if path == nil {
 		return fmt.Errorf("path cannot be nil")
 	}
@@ -220,8 +226,11 @@ func (pe *PhysicsMovementExecutor) SetPath(path *pathfinding.Path) error {
 	pe.pathMu.Lock()
 	defer pe.pathMu.Unlock()
 
+	pe.invalidateSegmentLocked(models.ErrNavigationStale)
+	pe.pathEpoch++
 	pe.currentPath = path
 	pe.currentStep = 0
+	pe.isRecovering = false
 
 	pos, _, _, _ := pe.physicsState.GetPosition()
 	pe.stepStartTime = time.Now()
@@ -229,7 +238,6 @@ func (pe *PhysicsMovementExecutor) SetPath(path *pathfinding.Path) error {
 	pe.pathStartPos = pe.stepStartPos
 	pe.lastProgressPos = pe.stepStartPos
 	pe.lastProgressTime = time.Now()
-	pe.isRecovering = false
 
 	if pe.pathDone != nil {
 		close(pe.pathDone)
@@ -315,11 +323,20 @@ func (pe *PhysicsMovementExecutor) WaitForPathCompletionLegacy(ctx context.Conte
 
 // ClearPath clears the current path and switches to idle mode.
 func (pe *PhysicsMovementExecutor) ClearPath() {
+	pe.navigationMu.Lock()
+	defer pe.navigationMu.Unlock()
+	pe.clearPathLocked(context.Canceled)
+}
+
+func (pe *PhysicsMovementExecutor) clearPathLocked(failure error) {
 	pe.pathMu.Lock()
 	defer pe.pathMu.Unlock()
 
+	pe.invalidateSegmentLocked(failure)
+	pe.pathEpoch++
 	pe.currentPath = nil
 	pe.currentStep = 0
+	pe.isRecovering = false
 
 	if pe.pathDone != nil {
 		select {

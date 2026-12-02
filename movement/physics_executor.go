@@ -163,6 +163,12 @@ type PhysicsMovementExecutor struct {
 	currentStep int
 	pathMu      sync.RWMutex
 	pathDone    chan struct{} // Signals when path is complete
+	// navigationMu serializes tick-side path work with command transitions.
+	// pathMu protects published session snapshots; acquire navigationMu first.
+	navigationMu   sync.Mutex
+	pathEpoch      uint64
+	nextSessionID  uint64
+	segmentSession *segmentSession
 
 	// Timing
 	tickRate time.Duration // Time per tick (default: 50ms for 20 TPS)
@@ -787,6 +793,8 @@ func (pe *PhysicsMovementExecutor) SetTelemetryRecorder(recorder models.Movement
 // it will call this callback with the current position and goal position.
 // The callback should attempt to re-pathfind and return the new path, or nil if recovery failed.
 func (pe *PhysicsMovementExecutor) SetStuckRecoveryCallback(callback StuckRecoveryFn) {
+	pe.navigationMu.Lock()
+	defer pe.navigationMu.Unlock()
 	pe.stuckRecovery = callback
 }
 
@@ -1258,6 +1266,7 @@ func (pe *PhysicsMovementExecutor) SyncMountedPositionWithRotation(x, y, z, yaw,
 // Call when the player dies to prevent sending invalid falling positions that corrupt playerdata.
 func (pe *PhysicsMovementExecutor) NotifyDead() {
 	pe.isDead.Store(true)
+	pe.ClearPath()
 }
 
 // NotifyRespawned resumes position updates to the server.
@@ -1368,6 +1377,7 @@ func (pe *PhysicsMovementExecutor) Start() {
 // Stop halts the continuous physics simulation loop.
 // This should be called during agent shutdown.
 func (pe *PhysicsMovementExecutor) Stop() {
+	pe.ClearPath()
 	pe.runningMu.Lock()
 	if !pe.running {
 		pe.runningMu.Unlock()
@@ -2019,9 +2029,18 @@ func (pe *PhysicsMovementExecutor) triggerMineRequest(targets []models.V3) {
 	if pe.onMineRequired == nil {
 		return
 	}
+	pe.pathMu.RLock()
+	miningCtx := pe.ctx
+	if pe.segmentSession != nil && pe.segmentSession.status.Err == nil {
+		miningCtx = pe.segmentSession.ctx
+	}
+	pe.pathMu.RUnlock()
 	go func() {
 		for _, target := range targets {
-			if err := pe.onMineRequired(pe.ctx, target); err != nil {
+			if miningCtx.Err() != nil {
+				return
+			}
+			if err := pe.onMineRequired(miningCtx, target); err != nil {
 				utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Mine failed at %s: %v", target, err))
 				return
 			}
@@ -2065,11 +2084,23 @@ func (pe *PhysicsMovementExecutor) generateIdleInputs() physics.Inputs {
 
 // generateNavigationInputs generates inputs for navigation mode (path following).
 func (pe *PhysicsMovementExecutor) generateNavigationInputs() physics.Inputs {
+	pe.navigationMu.Lock()
+	defer pe.navigationMu.Unlock()
+	return pe.generateNavigationInputsLocked()
+}
+
+func (pe *PhysicsMovementExecutor) generateNavigationInputsLocked() physics.Inputs {
+	if pe.streamingStoppedLocked() {
+		return pe.generateIdleInputs()
+	}
 	pe.pathMu.RLock()
 
 	// Check if we have a path
 	if pe.currentPath == nil || pe.currentStep >= len(pe.currentPath.Steps) {
 		pe.pathMu.RUnlock()
+		if pe.finishSegmentLocked() {
+			return pe.generateNavigationInputsLocked()
+		}
 		// Path complete, switch to idle
 		pe.modeMu.Lock()
 		oldMode := pe.mode
@@ -2100,6 +2131,9 @@ func (pe *PhysicsMovementExecutor) generateNavigationInputs() physics.Inputs {
 
 	pos, _, _, onGround := pe.physicsState.GetPosition()
 	currentPos := models.V3{X: pos.X, Y: pos.Y, Z: pos.Z}
+	if !pe.streamingStepAvailableLocked(currentPos, step) {
+		return pe.generateIdleInputs()
+	}
 
 	// Track the current unbroken onGround streak once per tick, right
 	// here at the top - see groundedSince's and jumpSettleGap's own doc
@@ -2188,6 +2222,9 @@ func (pe *PhysicsMovementExecutor) generateNavigationInputs() physics.Inputs {
 		// Check if path is complete
 		if pe.currentStep >= len(pe.currentPath.Steps) {
 			pe.pathMu.Unlock()
+			if pe.finishSegmentLocked() {
+				return pe.generateNavigationInputsLocked()
+			}
 			pe.modeMu.Lock()
 			pe.mode = PhysicsModeIdle
 			pe.modeMu.Unlock()
@@ -2211,6 +2248,9 @@ func (pe *PhysicsMovementExecutor) generateNavigationInputs() physics.Inputs {
 
 		step = pe.currentPath.Steps[pe.currentStep]
 		pe.pathMu.Unlock()
+		// The next step can require different chunks, including mining targets.
+		// Dispatch it through the same validation/mining branch on this tick.
+		return pe.generateNavigationInputsLocked()
 	} else if isVehicleActionStep(step.Movement) {
 		// MountVehicle/DismountVehicle/PlaceVehicle don't represent directed
 		// movement toward step.Position - the player is expected to sit
@@ -2255,7 +2295,7 @@ func (pe *PhysicsMovementExecutor) generateNavigationInputs() physics.Inputs {
 					utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Sideways recovery timed out after %v - attempting re-pathfind",
 						pe.sidewaysTimeout))
 					pe.recoveryAttempt = 2
-					pe.attemptRepathRecovery(pe.repathRecoveryStart(step.Position, currentPos, goalPos), goalPos)
+					pe.startRepathRecovery(pe.repathRecoveryStart(step.Position, currentPos, goalPos), goalPos)
 				}
 				// Still in sideways recovery - generate sideways inputs below
 			case 0:
@@ -2305,11 +2345,18 @@ func (pe *PhysicsMovementExecutor) generateNavigationInputs() physics.Inputs {
 						pe.mineStallTraceTick = 0
 					}
 					pe.recoveryAttempt = 2
-					pe.attemptRepathRecovery(pe.repathRecoveryStart(step.Position, currentPos, goalPos), goalPos)
+					pe.startRepathRecovery(pe.repathRecoveryStart(step.Position, currentPos, goalPos), goalPos)
 				} else {
 					// Start sideways recovery for non-climbing movements
 					utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Starting sideways recovery (attempt 1)"))
 					pe.recoveryAttempt = 1
+					pe.pathMu.Lock()
+					if session := pe.segmentSession; session != nil && session.status.Err == nil {
+						session.status.Revision++
+						session.status.Queued = false
+						session.queued = nil
+					}
+					pe.pathMu.Unlock()
 					pe.sidewaysStartTime = time.Now()
 					// Alternate sideways direction each time we get stuck
 					pe.sidewaysDirection = -pe.sidewaysDirection
@@ -2331,6 +2378,9 @@ func (pe *PhysicsMovementExecutor) generateNavigationInputs() physics.Inputs {
 
 	// Generate inputs - either normal navigation or sideways recovery
 	if pe.recoveryAttempt == 1 {
+		if !pe.streamingRecoveryAvailableLocked(currentPos) {
+			return pe.generateIdleInputs()
+		}
 		return pe.generateSidewaysRecoveryInputs(step)
 	}
 
@@ -2635,83 +2685,10 @@ func (pe *PhysicsMovementExecutor) repathRecoveryStart(stepTarget, currentPos, g
 // attemptRepathRecovery attempts to recover from a stuck situation by re-pathfinding.
 // This is called after sideways recovery has failed.
 func (pe *PhysicsMovementExecutor) attemptRepathRecovery(currentPos, goalPos models.V3) {
-	pe.stuckRecoveryLock.Lock()
-	if pe.isRecovering {
-		pe.stuckRecoveryLock.Unlock()
-		return
-	}
-	pe.isRecovering = true
-	pe.stuckRecoveryLock.Unlock()
-
-	defer func() {
-		pe.stuckRecoveryLock.Lock()
-		pe.isRecovering = false
-		pe.stuckRecoveryLock.Unlock()
-	}()
-
-	if pe.stuckRecovery == nil {
-		utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Re-path recovery skipped: no recovery callback set"))
-		pe.lastProgressTime = time.Now()
-		pe.recoveryAttempt = 0 // Reset so we can try again later
-		return
-	}
-
-	// Log the step we are stuck on (if any) for debugging.
 	pe.pathMu.RLock()
-	stepDesc := "<none>"
-	stepIdx := pe.currentStep
-	if pe.currentPath != nil && pe.currentStep < len(pe.currentPath.Steps) {
-		stepDesc = pe.currentPath.Steps[pe.currentStep].Movement.String()
-	}
+	epoch := pe.pathEpoch
 	pe.pathMu.RUnlock()
-
-	utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Repath recovery (attempt %d) at step %d (%s): pos=(%.2f, %.2f, %.2f) goal=(%.2f, %.2f, %.2f)",
-		pe.recoveryAttempt, stepIdx, stepDesc,
-		currentPos.X, currentPos.Y, currentPos.Z, goalPos.X, goalPos.Y, goalPos.Z))
-
-	utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Attempting re-path recovery from (%.2f, %.2f, %.2f) to goal (%.0f, %.0f, %.0f)",
-		currentPos.X, currentPos.Y, currentPos.Z, goalPos.X, goalPos.Y, goalPos.Z))
-
-	// Call the recovery callback to re-pathfind. newPath.Found with zero
-	// Steps means "already within goal radius, nothing to walk" - a
-	// legitimate success (see the stuck-recovery callback's own doc
-	// comment in agent/agent.go for why treating that the same as
-	// !newPath.Found here left a bot that was already basically at its
-	// goal permanently unable to clear a spurious stuck state), so it's
-	// deliberately excluded from this failure check; the empty path is
-	// set as pe.currentPath below like any other, and
-	// generateNavigationInputs's own currentStep >= len(Steps) guard
-	// already handles zero steps correctly (immediate "path complete",
-	// same as a normal arrival).
-	newPath := pe.stuckRecovery(currentPos, goalPos, stepDesc)
-	if newPath == nil || !newPath.Found {
-		utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Re-path recovery failed: no valid path found from current position"))
-		// Reset progress tracking to avoid immediate re-trigger
-		pe.lastProgressTime = time.Now()
-		pe.recoveryAttempt = 0 // Reset so we can try sideways again later
-		return
-	}
-
-	utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Re-path recovery succeeded: new path with %d steps", len(newPath.Steps)))
-
-	// Set the new path and reset recovery state
-	pe.pathMu.Lock()
-	pe.currentPath = newPath
-	pe.currentStep = 0
-	pe.stepStartTime = time.Now()
-	pos, _, _, _ := pe.physicsState.GetPosition()
-	pe.stepStartPos = models.V3{X: pos.X, Y: pos.Y, Z: pos.Z}
-	pe.pathStartPos = pe.stepStartPos
-	pe.lastProgressPos = pe.stepStartPos
-	pe.lastProgressTime = time.Now()
-	pe.recoveryAttempt = 0 // Reset recovery state after successful re-path
-	pe.pathMu.Unlock()
-
-	utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] New path set:"))
-	for i, step := range newPath.Steps {
-		utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor]   Step %d: %s to (%.0f, %.0f, %.0f)",
-			i+1, step.Movement, step.Position.X, step.Position.Y, step.Position.Z))
-	}
+	pe.recoverOwnedPath(currentPos, goalPos, epoch)
 }
 
 // generateManualInputs generates inputs for manual mode (external control).
