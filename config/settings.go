@@ -25,6 +25,7 @@ import (
 	"time"
 
 	crlconfig "github.com/reallyoldfogie/cRL-go/pkg/config"
+	navconfig "github.com/reallyoldfogie/mc-agent/navigation/config"
 	"github.com/reallyoldfogie/mc-agent/rlenv"
 )
 
@@ -44,6 +45,7 @@ type Settings struct {
 	Replay     ReplaySettings     `json:"replay"`
 	Skin       SkinSettings       `json:"skin"`
 	Movement   MovementSettings   `json:"movement"`
+	Navigation navconfig.Settings `json:"navigation"`
 	FollowCam  FollowCamSettings  `json:"follow_cam"`
 	Logging    LoggingSettings    `json:"logging"`
 	// Train is cRL-go's own training hyperparameters, used as-is — see
@@ -264,11 +266,12 @@ func (e EnvSettings) ToRlenvConfig() rlenv.Config {
 // JSON/ENV/CLI.
 func Default() Settings {
 	return Settings{
-		Auth:      AuthSettings{ClientID: DefaultClientID, CacheDir: "."},
-		Replay:    ReplaySettings{Generator: "mc-agent"},
-		Skin:      SkinSettings{CacheDir: "skins"},
-		FollowCam: FollowCamSettings{Distance: 8.0},
-		Train:     crlconfig.Default(),
+		Auth:       AuthSettings{ClientID: DefaultClientID, CacheDir: "."},
+		Replay:     ReplaySettings{Generator: "mc-agent"},
+		Skin:       SkinSettings{CacheDir: "skins"},
+		Navigation: (navconfig.Settings{}).Normalize(),
+		FollowCam:  FollowCamSettings{Distance: 8.0},
+		Train:      crlconfig.Default(),
 		Env: EnvSettings{
 			ArrivalThreshold:   1.5,
 			StepTimeoutSeconds: 10,

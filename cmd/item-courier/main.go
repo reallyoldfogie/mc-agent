@@ -38,6 +38,7 @@ const envPrefix = "MCCOURIER"
 
 func main() {
 	configPath := config.RegisterConfigPathFlag(flag.CommandLine)
+	navigationOverrides := config.RegisterNavigationFlags(flag.CommandLine)
 	help := flag.Bool("help", false, "Display help")
 	flag.Parse()
 
@@ -51,6 +52,10 @@ func main() {
 		log.Fatalf("%v", err)
 	}
 	if err := config.ApplyEnv(&settings, envPrefix); err != nil {
+		log.Fatalf("%v", err)
+	}
+	config.ApplyNavigationFlags(&settings.Navigation, flag.CommandLine, navigationOverrides)
+	if err := config.ValidateNavigation(settings.Navigation); err != nil {
 		log.Fatalf("%v", err)
 	}
 
@@ -124,6 +129,7 @@ func main() {
 			MCDataGenPath:    settings.Connection.MCDataGenPath,
 			MCProtocolGoPath: settings.Connection.MCProtocolGoPath,
 			StopFilePath:     ".agentStop",
+			Navigation:       settings.Navigation.Normalize(),
 		}
 
 		a, err := agent.New(cfg)

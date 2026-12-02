@@ -30,14 +30,15 @@ import (
 const envPrefix = "MCAGENT"
 
 var (
-	configPath  *string
-	connOv      *config.ConnectionFlagOverrides
-	rconOv      *config.RCONFlagOverrides
-	replayOv    *config.ReplayFlagOverrides
-	skinOv      *config.SkinFlagOverrides
-	movementOv  *config.MovementFlagOverrides
-	followCamOv *config.FollowCamFlagOverrides
-	loggingOv   *config.LoggingFlagOverrides
+	configPath   *string
+	connOv       *config.ConnectionFlagOverrides
+	rconOv       *config.RCONFlagOverrides
+	replayOv     *config.ReplayFlagOverrides
+	skinOv       *config.SkinFlagOverrides
+	movementOv   *config.MovementFlagOverrides
+	navigationOv *config.NavigationFlagOverrides
+	followCamOv  *config.FollowCamFlagOverrides
+	loggingOv    *config.LoggingFlagOverrides
 
 	help = flag.Bool("help", false, "Display help")
 )
@@ -49,6 +50,7 @@ func init() {
 	replayOv = config.RegisterReplayFlags(flag.CommandLine)
 	skinOv = config.RegisterSkinFlags(flag.CommandLine)
 	movementOv = config.RegisterMovementFlags(flag.CommandLine)
+	navigationOv = config.RegisterNavigationFlags(flag.CommandLine)
 	followCamOv = config.RegisterFollowCamFlags(flag.CommandLine)
 	loggingOv = config.RegisterLoggingFlags(flag.CommandLine)
 }
@@ -73,8 +75,12 @@ func main() {
 	config.ApplyReplayFlags(&settings.Replay, flag.CommandLine, replayOv)
 	config.ApplySkinFlags(&settings.Skin, flag.CommandLine, skinOv)
 	config.ApplyMovementFlags(&settings.Movement, flag.CommandLine, movementOv)
+	config.ApplyNavigationFlags(&settings.Navigation, flag.CommandLine, navigationOv)
 	config.ApplyFollowCamFlags(&settings.FollowCam, flag.CommandLine, followCamOv)
 	config.ApplyLoggingFlags(&settings.Logging, flag.CommandLine, loggingOv)
+	if err := config.ValidateNavigation(settings.Navigation); err != nil {
+		log.Fatalf("%v", err)
+	}
 
 	logLevel, err := utils.ParseLevel(settings.Logging.Level)
 	if err != nil {
@@ -158,6 +164,7 @@ func main() {
 		MCDataGenPath:      settings.Connection.MCDataGenPath,
 		MCProtocolGoPath:   settings.Connection.MCProtocolGoPath,
 		EnableClutchAssist: settings.Movement.EnableClutch,
+		Navigation:         settings.Navigation.Normalize(),
 		StopFilePath:       ".agentStop", // Enable graceful shutdown via stop file
 		EnableReplay:       settings.Replay.Enable,
 		ReplayOutput:       settings.Replay.Output,

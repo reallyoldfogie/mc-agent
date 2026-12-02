@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 
+	navconfig "github.com/reallyoldfogie/mc-agent/navigation/config"
 	"github.com/reallyoldfogie/mc-bot-go/bot"
 	"github.com/reallyoldfogie/mc-client-test-go/testenv"
 	mc_versions "github.com/reallyoldfogie/mc-protocol-go/data/versions"
@@ -49,8 +50,9 @@ type AgentConfig struct {
 	Chat Chat
 
 	// Optional: movement mode
-	EnableClutchAssist   bool    // Enable clutch planning/actions during physics movement
-	PathfinderGoalRadius float64 // Treat goals within this radius as reached (defaults to 0.5 when 0)
+	EnableClutchAssist   bool               // Enable clutch planning/actions during physics movement
+	PathfinderGoalRadius float64            // Treat goals within this radius as reached (defaults to 0.5 when 0)
+	Navigation           navconfig.Settings // Bounded unloaded-chunk navigation settings; zero selects defaults.
 
 	// Data paths (optional)
 	MCDataGenPath    string // Path to mc-data-gen data (for block collision shapes)
@@ -113,6 +115,9 @@ type AgentConfig struct {
 func (c *AgentConfig) Validate() error {
 	if c.Address == "" {
 		return ErrInvalidConfig("Address must be set")
+	}
+	if err := c.Navigation.Validate(); err != nil {
+		return ErrInvalidConfig(err.Error())
 	}
 	return nil
 }

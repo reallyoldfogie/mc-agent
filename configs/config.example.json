@@ -30,6 +30,20 @@
   "movement": {
     "enable_clutch": false
   },
+  "navigation": {
+    "disabled": false,
+    "disable_proactive": false,
+    "wait_seconds": 10,
+    "poll_milliseconds": 100,
+    "unchanged_retries": 3,
+    "max_segments": 256,
+    "abstract_expansions": 4096,
+    "corridor_margin": 1,
+    "uncertainty_penalty": 1.0,
+    "low_level_expansions": 20000,
+    "planning_seconds": 3,
+    "timeout_seconds": 600
+  },
   "follow_cam": {
     "target": "",
     "distance": 8.0

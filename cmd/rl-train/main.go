@@ -79,6 +79,7 @@ func run(args []string) error {
 	rconOverrides := config.RegisterRCONFlags(fs)
 	envOverrides := config.RegisterEnvFlags(fs)
 	loggingOverrides := config.RegisterLoggingFlags(fs)
+	navigationOverrides := config.RegisterNavigationFlags(fs)
 	checkpointIn := fs.String("checkpoint-in", "", "path to a checkpoint (see -checkpoint-out) to resume training from, instead of a fresh policy (optional)")
 	checkpointOut := fs.String("checkpoint-out", "", "path to save the trained policy weights to after training completes (optional)")
 	checkpointDir := fs.String("checkpoint-dir", "", "directory to auto-resume the latest checkpoint from, and periodically save numbered checkpoints into (optional; independent of -checkpoint-in/-checkpoint-out)")
@@ -100,6 +101,10 @@ func run(args []string) error {
 	config.ApplyRCONFlags(&settings.RCON, fs, rconOverrides)
 	config.ApplyEnvFlags(&settings.Env, fs, envOverrides)
 	config.ApplyLoggingFlags(&settings.Logging, fs, loggingOverrides)
+	config.ApplyNavigationFlags(&settings.Navigation, fs, navigationOverrides)
+	if err := config.ValidateNavigation(settings.Navigation); err != nil {
+		return err
+	}
 	if err := validate(settings); err != nil {
 		return err
 	}
@@ -371,6 +376,7 @@ func connectAgent(ctx context.Context, settings config.Settings) (models.Agent, 
 		MCDataGenPath:    conn.MCDataGenPath,
 		MCProtocolGoPath: conn.MCProtocolGoPath,
 		StopFilePath:     ".agentStop",
+		Navigation:       settings.Navigation.Normalize(),
 		LogWriter:        packetLogWriter,
 		LogLevel:         logLevel,
 		RCON:             rcon,
