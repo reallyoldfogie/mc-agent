@@ -2669,7 +2669,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	if !shouldDispatch && e.inflight != nil {
 		e.consecutiveStepTimeouts++
 		if pos, _, _, ok := e.agent.GetPosition(); ok {
-			log.Printf("rlenv: step dispatched nothing while an earlier action %s (target=%s) is still inflight at (%.2f,%.2f,%.2f) - consecutiveStepTimeouts now %d agent=%s", e.inflight.name, e.inflight.targetKind, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
+			log.Printf("rlenv: step dispatched nothing while an earlier action %s (target=%s) from (%.2f,%.2f,%.2f) is still inflight at (%.2f,%.2f,%.2f) - consecutiveStepTimeouts now %d agent=%s", e.inflight.name, e.inflight.targetKind, e.inflight.fromX, e.inflight.fromY, e.inflight.fromZ, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
 		}
 	}
 
@@ -2779,6 +2779,18 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	}
 
 	if shouldDispatch {
+		// fromPos is where the bot stood right before issuing this
+		// dispatch - captured once here so every resolution branch below
+		// can log it alongside the goal/current position, instead of only
+		// ever logging where the bot ended up. Added 2026-12-03: a
+		// permanently-unreachable goal (models.ErrGoalUnreachable) with no
+		// from-position looks identical in the log whether the bot started
+		// right next to it or across the map, which matters for telling a
+		// geometrically-impossible target apart from a stale/desynced
+		// world-model read (e.g. right after a death/respawn, which blanket-
+		// wipes the agent's local chunk cache - see world.Manager.Reset's
+		// own doc comment).
+		fromPos, _, _, fromOk := e.agent.GetPosition()
 		e.cancelInflight()
 		actionCtx, cancelAction := context.WithCancel(ctx)
 		completion, err := e.registry.Execute(actionCtx, dispatch.name, e.agent, dispatch.args)
@@ -2799,8 +2811,8 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 				// fast, repeated failure needs the same give-up budget a
 				// slow one already had.
 				e.consecutiveStepTimeouts++
-				if pos, _, _, ok := e.agent.GetPosition(); ok {
-					log.Printf("rlenv: dispatched %s (target=%s) resolved with error at (%.2f,%.2f,%.2f): %v - consecutiveStepTimeouts now %d agent=%s", dispatch.name, dispatch.targetKind, pos.X, pos.Y, pos.Z, actionErr, e.consecutiveStepTimeouts, e.agent.Name())
+				if pos, _, _, ok := e.agent.GetPosition(); ok && fromOk {
+					log.Printf("rlenv: dispatched %s (target=%s) from (%.2f,%.2f,%.2f) resolved with error at (%.2f,%.2f,%.2f): %v - consecutiveStepTimeouts now %d agent=%s", dispatch.name, dispatch.targetKind, fromPos.X, fromPos.Y, fromPos.Z, pos.X, pos.Y, pos.Z, actionErr, e.consecutiveStepTimeouts, e.agent.Name())
 				}
 				// mineRememberedDirectUnreachable's own give-up, independent
 				// of (and faster than) consecutiveStepTimeouts' budget above -
@@ -2843,17 +2855,17 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 				}
 			} else {
 				if e.consecutiveStepTimeouts > 0 {
-					if pos, _, _, ok := e.agent.GetPosition(); ok {
-						log.Printf("rlenv: dispatched %s (target=%s) resolved cleanly at (%.2f,%.2f,%.2f), resetting consecutiveStepTimeouts from %d to 0 agent=%s", dispatch.name, dispatch.targetKind, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
+					if pos, _, _, ok := e.agent.GetPosition(); ok && fromOk {
+						log.Printf("rlenv: dispatched %s (target=%s) from (%.2f,%.2f,%.2f) resolved cleanly at (%.2f,%.2f,%.2f), resetting consecutiveStepTimeouts from %d to 0 agent=%s", dispatch.name, dispatch.targetKind, fromPos.X, fromPos.Y, fromPos.Z, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
 					}
 				}
 				e.consecutiveStepTimeouts = 0
 			}
 		} else {
-			e.inflight = &inflightAction{cancel: cancelAction, completion: completion, name: dispatch.name, targetKind: dispatch.targetKind}
+			e.inflight = &inflightAction{cancel: cancelAction, completion: completion, name: dispatch.name, targetKind: dispatch.targetKind, fromX: fromPos.X, fromY: fromPos.Y, fromZ: fromPos.Z}
 			e.consecutiveStepTimeouts++
-			if pos, _, _, ok := e.agent.GetPosition(); ok {
-				log.Printf("rlenv: dispatched %s (target=%s) did not resolve within StepTimeout at (%.2f,%.2f,%.2f) - consecutiveStepTimeouts now %d agent=%s", dispatch.name, dispatch.targetKind, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
+			if pos, _, _, ok := e.agent.GetPosition(); ok && fromOk {
+				log.Printf("rlenv: dispatched %s (target=%s) from (%.2f,%.2f,%.2f) did not resolve within StepTimeout at (%.2f,%.2f,%.2f) - consecutiveStepTimeouts now %d agent=%s", dispatch.name, dispatch.targetKind, fromPos.X, fromPos.Y, fromPos.Z, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
 			}
 		}
 	}
@@ -3685,6 +3697,11 @@ type inflightAction struct {
 	// is.
 	name       string
 	targetKind string
+	// fromX/Y/Z is where the bot stood right before this dispatch was
+	// issued (Step's own fromPos, captured the same way) - carried along
+	// for the same reason name/targetKind are: the "still inflight" log
+	// has no fresh dispatch of its own to read a from-position off of.
+	fromX, fromY, fromZ float64
 }
 
 // inflightCancelTimeout bounds how long cancelInflight waits for a canceled
