@@ -423,6 +423,15 @@ const (
 type actionDispatch struct {
 	name string
 	args []string
+	// targetKind labels what currentGoToTarget()/dispatchGoToTarget()
+	// actually aimed ActionGoToTarget at this dispatch - see
+	// goToTargetKind's own doc comment for the possible values. Empty for
+	// every other action (mine/craft/etc. don't have this ambiguity: their
+	// target is always the one thing Config/the environment already
+	// resolved). Added 2026-12-03 so a stuck/repeated goto target found in
+	// Step's dispatch-resolution logging can be classified without having
+	// to separately reconstruct which branch produced it.
+	targetKind string
 }
 
 // resolveDispatch maps action to what Step should dispatch through the
@@ -465,10 +474,11 @@ func (e *Environment) resolveDispatch(action rl.Action) (dispatch actionDispatch
 		// directly - see that function's own doc comment: identical to
 		// currentGoToTarget() outside blind buried-search exploration,
 		// clamped to a short hop during it.
+		kind := e.goToTargetKind()
 		if e.cfg.ArriveSneaking {
-			return actionDispatch{name: moveToAndSneakActionName, args: coordArgs(e.dispatchGoToTarget())}, true, nil
+			return actionDispatch{name: moveToAndSneakActionName, args: coordArgs(e.dispatchGoToTarget()), targetKind: kind}, true, nil
 		}
-		return actionDispatch{name: moveToActionName, args: coordArgs(e.dispatchGoToTarget())}, true, nil
+		return actionDispatch{name: moveToActionName, args: coordArgs(e.dispatchGoToTarget()), targetKind: kind}, true, nil
 	case ActionMine:
 		if !e.actionLegal(ActionMine) {
 			return actionDispatch{}, false, nil

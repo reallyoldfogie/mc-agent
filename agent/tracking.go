@@ -197,6 +197,14 @@ func (a *agent) Health() (health float32, food int32, saturation float32, known 
 	return a.health, a.food, a.foodSaturation, a.healthInitialized
 }
 
+// Name returns this bot's configured name (models.AgentConfig.Name,
+// set at construction and never reassigned) - the same name every
+// structured log line already tags as agent=<name>. Satisfies
+// rlenv.LiveAgent.
+func (a *agent) Name() string {
+	return a.cfg.Name
+}
+
 // setHealth records the latest health/food/saturation values from a
 // HealthChange event (see HandleHealthChange), mirroring setPosition's
 // pattern for the equivalent position state.

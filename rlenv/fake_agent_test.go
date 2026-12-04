@@ -23,6 +23,7 @@ import (
 // environment_test.go rather than mocking the registry away.
 type fakeAgent struct {
 	mu                  sync.Mutex
+	name                string // Name() returns "fakeAgent" if this is unset - see Name's own doc comment
 	x, y, z             float64
 	yaw, pitch          float64
 	posKnown            bool
@@ -1216,6 +1217,17 @@ func (f *fakeAgent) MineBlockAt(_ context.Context, pos models.V3, _ models.Block
 // its position, "minecraft:air" otherwise — matches the real
 // implementation's contract of never erroring, just reporting air for
 // anywhere nothing of interest is tracked.
+// Name satisfies rlenv.LiveAgent; tests that don't care which agent a log
+// line names can leave f.name unset and get a fixed, recognizable value.
+func (f *fakeAgent) Name() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.name == "" {
+		return "fakeAgent"
+	}
+	return f.name
+}
+
 func (f *fakeAgent) BlockNameAt(ix, iy, iz int) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -19,6 +19,16 @@ type LiveAgent interface {
 	models.CommandAgent
 	models.HealthProvider
 
+	// Name returns this bot's configured name (models.AgentConfig.Name) -
+	// the same name mc-agent's own structured logs tag as agent=<name>.
+	// Added 2026-12-03 so Environment's plain log.Printf lines (Step's
+	// dispatch-resolution logging) can carry the same tag: those lines
+	// have no per-agent context today, so a stuck/repeated target
+	// couldn't be traced back to which of the parallel envs produced it
+	// without cross-referencing timestamps against the structured logs by
+	// hand.
+	Name() string
+
 	// BlockNameAt returns the block name at the given integer block
 	// position (e.g. "minecraft:stone"), "minecraft:air" if broken/empty,
 	// or an "unknown"/placeholder string if the chunk isn't loaded or the

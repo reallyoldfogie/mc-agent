@@ -1662,6 +1662,35 @@ func (e *Environment) currentGoToTarget() (x, y, z float64) {
 	return pos.X + dx, pos.Y + dy, pos.Z + dz
 }
 
+// goToTargetKind labels which branch of currentGoToTarget() a dispatch is
+// about to use, mirroring its exact condition order - added 2026-12-03 so
+// Step's dispatch-resolution logging can tag a "movetoquiet" line with what
+// kind of point it was actually aimed at, rather than just its raw
+// coordinates. Investigating a suspiciously stuck/repeated goto target
+// needs this: "plain" is an ordinary task's fixed TargetOffset (a goto/
+// mine/mine_far episode, or a buried one whose quadrant patrol or known-
+// sighting logic doesn't apply); "buried_patrol" is one of the four blind-
+// exploration quadrant corners (observationUnknownDirection/
+// markExploredQuadrant); "buried_known_sighted" is a position FindVisibleBlock
+// actually resolved this episode; "buried_known_memory" is the same
+// mineKnownX/Y/Z field but populated from a persistent-memory sighting
+// instead (mineKnownFromMemory) - a buried/undug block from memory is far
+// more likely to be unreachable by construction than a live sighting (see
+// rejectMineKnownMemory's own doc comment), so collapsing these two into one
+// "known" label would hide exactly the distinction worth checking first.
+func (e *Environment) goToTargetKind() string {
+	if !e.buriedTargetActive() {
+		return "plain"
+	}
+	if e.mineEverSeen {
+		if e.mineKnownFromMemory {
+			return "buried_known_memory"
+		}
+		return "buried_known_sighted"
+	}
+	return "buried_patrol"
+}
+
 // blindExploreStepDistance caps how far a single ActionGoToTarget dispatch
 // travels during any buried-target task - see dispatchGoToTarget's own doc
 // comment for why.
@@ -2640,7 +2669,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	if !shouldDispatch && e.inflight != nil {
 		e.consecutiveStepTimeouts++
 		if pos, _, _, ok := e.agent.GetPosition(); ok {
-			log.Printf("rlenv: step dispatched nothing while an earlier action is still inflight at (%.2f,%.2f,%.2f) - consecutiveStepTimeouts now %d", pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts)
+			log.Printf("rlenv: step dispatched nothing while an earlier action %s (target=%s) is still inflight at (%.2f,%.2f,%.2f) - consecutiveStepTimeouts now %d agent=%s", e.inflight.name, e.inflight.targetKind, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
 		}
 	}
 
@@ -2771,7 +2800,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 				// slow one already had.
 				e.consecutiveStepTimeouts++
 				if pos, _, _, ok := e.agent.GetPosition(); ok {
-					log.Printf("rlenv: dispatched %s resolved with error at (%.2f,%.2f,%.2f): %v - consecutiveStepTimeouts now %d", dispatch.name, pos.X, pos.Y, pos.Z, actionErr, e.consecutiveStepTimeouts)
+					log.Printf("rlenv: dispatched %s (target=%s) resolved with error at (%.2f,%.2f,%.2f): %v - consecutiveStepTimeouts now %d agent=%s", dispatch.name, dispatch.targetKind, pos.X, pos.Y, pos.Z, actionErr, e.consecutiveStepTimeouts, e.agent.Name())
 				}
 				// mineRememberedDirectUnreachable's own give-up, independent
 				// of (and faster than) consecutiveStepTimeouts' budget above -
@@ -2815,16 +2844,16 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 			} else {
 				if e.consecutiveStepTimeouts > 0 {
 					if pos, _, _, ok := e.agent.GetPosition(); ok {
-						log.Printf("rlenv: dispatched %s resolved cleanly at (%.2f,%.2f,%.2f), resetting consecutiveStepTimeouts from %d to 0", dispatch.name, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts)
+						log.Printf("rlenv: dispatched %s (target=%s) resolved cleanly at (%.2f,%.2f,%.2f), resetting consecutiveStepTimeouts from %d to 0 agent=%s", dispatch.name, dispatch.targetKind, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
 					}
 				}
 				e.consecutiveStepTimeouts = 0
 			}
 		} else {
-			e.inflight = &inflightAction{cancel: cancelAction, completion: completion}
+			e.inflight = &inflightAction{cancel: cancelAction, completion: completion, name: dispatch.name, targetKind: dispatch.targetKind}
 			e.consecutiveStepTimeouts++
 			if pos, _, _, ok := e.agent.GetPosition(); ok {
-				log.Printf("rlenv: dispatched %s did not resolve within StepTimeout at (%.2f,%.2f,%.2f) - consecutiveStepTimeouts now %d", dispatch.name, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts)
+				log.Printf("rlenv: dispatched %s (target=%s) did not resolve within StepTimeout at (%.2f,%.2f,%.2f) - consecutiveStepTimeouts now %d agent=%s", dispatch.name, dispatch.targetKind, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
 			}
 		}
 	}
@@ -3648,6 +3677,14 @@ func (e *Environment) awaitStep(ctx context.Context, completion models.Completio
 type inflightAction struct {
 	cancel     context.CancelFunc
 	completion models.Completion
+	// name/targetKind mirror the actionDispatch that produced this -
+	// carried along so Step's "dispatched nothing while an earlier action
+	// is still inflight" log (the one case that logs with no fresh
+	// actionDispatch of its own, since nothing new was dispatched that
+	// Step) can still say what's actually stuck, not just that something
+	// is.
+	name       string
+	targetKind string
 }
 
 // inflightCancelTimeout bounds how long cancelInflight waits for a canceled
