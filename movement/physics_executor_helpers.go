@@ -240,9 +240,15 @@ func (pe *PhysicsMovementExecutor) setPathLocked(path *pathfinding.Path) error {
 	pe.lastProgressTime = time.Now()
 
 	if pe.pathDone != nil {
+		// The old path is being replaced, not completed - tell its waiter
+		// so a superseded dispatch can't be mistaken for a successful one.
+		select {
+		case pe.pathDone <- models.ErrNavigationStale:
+		default:
+		}
 		close(pe.pathDone)
 	}
-	pe.pathDone = make(chan struct{}, 1)
+	pe.pathDone = make(chan error, 1)
 
 	pe.modeMu.Lock()
 	oldMode := pe.mode
@@ -299,9 +305,13 @@ func (pe *PhysicsMovementExecutor) WaitForPathCompletion(ctx context.Context, ti
 	}
 
 	select {
-	case <-pathDone:
-		utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Path completion signaled"))
-		return true, nil
+	case outcome := <-pathDone:
+		if outcome == nil {
+			utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Path completion signaled"))
+			return true, nil
+		}
+		utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Path ended without completing: %v", outcome))
+		return false, outcome
 	case <-ctx.Done():
 		if ctx.Err() == context.DeadlineExceeded {
 			utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Path completion timeout"))
@@ -328,6 +338,24 @@ func (pe *PhysicsMovementExecutor) ClearPath() {
 	pe.clearPathLocked(context.Canceled)
 }
 
+// ClearPathIfEpoch clears the current path only if no SetPath/ClearPath has
+// happened since epoch was captured - a caller giving up on a path it set
+// itself (e.g. its own context was cancelled) must not clobber a newer path
+// some other dispatch has since taken over, which a bare ClearPath() would
+// do unconditionally. See startRepathRecovery/recoverOwnedPath for the same
+// ownership-check pattern against pathEpoch.
+func (pe *PhysicsMovementExecutor) ClearPathIfEpoch(epoch uint64) {
+	pe.navigationMu.Lock()
+	defer pe.navigationMu.Unlock()
+	pe.pathMu.Lock()
+	stillOwned := pe.pathEpoch == epoch
+	pe.pathMu.Unlock()
+	if !stillOwned {
+		return
+	}
+	pe.clearPathLocked(context.Canceled)
+}
+
 func (pe *PhysicsMovementExecutor) clearPathLocked(failure error) {
 	pe.pathMu.Lock()
 	defer pe.pathMu.Unlock()
@@ -339,8 +367,11 @@ func (pe *PhysicsMovementExecutor) clearPathLocked(failure error) {
 	pe.isRecovering = false
 
 	if pe.pathDone != nil {
+		// failure is why this path is being cleared (death, an explicit
+		// ClearPath() cancellation, a stuck-recovery giveup, ...) - signal
+		// it rather than the bare completion signal below's "success".
 		select {
-		case pe.pathDone <- struct{}{}:
+		case pe.pathDone <- failure:
 		default:
 		}
 		close(pe.pathDone)

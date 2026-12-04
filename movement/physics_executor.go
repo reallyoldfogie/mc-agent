@@ -162,7 +162,12 @@ type PhysicsMovementExecutor struct {
 	currentPath *pathfinding.Path
 	currentStep int
 	pathMu      sync.RWMutex
-	pathDone    chan struct{} // Signals when path is complete
+	// pathDone signals when the current path stops being driven: nil means
+	// it genuinely reached its goal, non-nil carries why it didn't (stale -
+	// superseded by a new SetPath, or whatever clearPathLocked's caller
+	// passed - death, cancellation, a stuck-recovery giveup). A waiter must
+	// not treat every signal as success - see WaitForPathCompletion.
+	pathDone chan error
 	// navigationMu serializes tick-side path work with command transitions.
 	// pathMu protects published session snapshots; acquire navigationMu first.
 	navigationMu   sync.Mutex
@@ -1310,6 +1315,9 @@ func (pe *PhysicsMovementExecutor) ExecutePathWithContext(ctx context.Context, p
 	if err := pe.SetPath(path); err != nil {
 		return err
 	}
+	pe.pathMu.RLock()
+	epoch := pe.pathEpoch
+	pe.pathMu.RUnlock()
 
 	timeout := time.Duration(len(path.Steps)) * 30 * time.Second
 
@@ -1320,6 +1328,19 @@ func (pe *PhysicsMovementExecutor) ExecutePathWithContext(ctx context.Context, p
 	defer cancel()
 
 	completed, err := pe.WaitForPathCompletion(execCtx, 0)
+	if !completed {
+		// This call is giving up on the path it set (our own timeout below,
+		// or the caller's ctx was cancelled/deadlined - see err's branch).
+		// Without this, the always-on physics tick loop keeps driving the
+		// bot along this path regardless: nothing else ever stops it short
+		// of a future SetPath happening to overwrite it, which can leave a
+		// stale path being pursued straight through a Reset, a death, or a
+		// whole Step-less pause (e.g. a PPO update) - found live 2026-12-04
+		// as a bot rubberbanding between its pre-death path target and the
+		// server's post-respawn position corrections. ClearPathIfEpoch
+		// no-ops if a newer dispatch already took over in the meantime.
+		pe.ClearPathIfEpoch(epoch)
+	}
 	if !completed && err == nil {
 		// Found live, 2026-11-08/09 (docs/plans/21-buried-mining-success.md):
 		// this used to return nil here ("treat as success for backward
@@ -2111,10 +2132,10 @@ func (pe *PhysicsMovementExecutor) generateNavigationInputsLocked() physics.Inpu
 			utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Mode changed: %s → Idle (path complete)", oldMode))
 		}
 
-		// Signal path completion
+		// Signal genuine path completion (nil = reached the goal).
 		if pe.pathDone != nil {
 			select {
-			case pe.pathDone <- struct{}{}:
+			case pe.pathDone <- nil:
 			default: // Don't block if already signaled
 			}
 		}
@@ -2235,10 +2256,10 @@ func (pe *PhysicsMovementExecutor) generateNavigationInputsLocked() physics.Inpu
 			}
 			utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor %s] Path complete!", agentName))
 
-			// Signal path completion
+			// Signal genuine path completion (nil = reached the goal).
 			if pe.pathDone != nil {
 				select {
-				case pe.pathDone <- struct{}{}:
+				case pe.pathDone <- nil:
 				default:
 				}
 			}
