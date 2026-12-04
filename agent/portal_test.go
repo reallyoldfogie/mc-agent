@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
@@ -9,6 +10,18 @@ import (
 	protocol_models "github.com/reallyoldfogie/mc-protocol-go/models"
 	"github.com/stretchr/testify/require"
 )
+
+// loadPortalTestChunks supplies actual 1.21.5 single-value air sections.
+// Isolated block updates are not a replacement for a received chunk payload.
+func loadPortalTestChunks(t *testing.T, bot *agent, minX, minZ, maxX, maxZ int) {
+	t.Helper()
+	payload := bytes.Repeat([]byte{0, 0, 0, 0, 0, 0}, 24)
+	for chunkX := int32(minX) >> 4; chunkX <= int32(maxX)>>4; chunkX++ {
+		for chunkZ := int32(minZ) >> 4; chunkZ <= int32(maxZ)>>4; chunkZ++ {
+			require.NoError(t, bot.mcAgentWorld.HandleChunkLoad(chunkX, chunkZ, payload))
+		}
+	}
+}
 
 // findStateIDByName brute-force scans block IDs for a block whose name
 // matches, returning a representative (minimum) state ID for it. There's
@@ -62,6 +75,7 @@ func TestUsePortal_WalksInThenTimesOutWaitingForDimensionChange(t *testing.T) {
 
 	portalStateID := findStateIDByName(t, a, "minecraft:nether_portal")
 	require.NotNil(t, a.mcAgentWorld)
+	loadPortalTestChunks(t, a, 5, 5, 15, 15)
 	a.mcAgentWorld.HandleBlockUpdate(10, 64, 10, int32(portalStateID))
 
 	a.UpdatePosition(models.V3{X: 10, Y: 64, Z: 10}, 0, 0)
@@ -92,18 +106,8 @@ func TestFindNearestPortal_PicksNearestAcrossNames(t *testing.T) {
 
 	a.UpdatePosition(models.V3{X: 0, Y: 64, Z: 0}, 0, 0)
 
-	// FindVisibleBlock requires line of sight, which errors on any
-	// genuinely-unloaded cell along the ray rather than treating it as
-	// "not visible" — fill the whole area the LOS check could reach with
-	// air overrides (cheaper than constructing a real loaded chunk) so
-	// only the two portal cells below are non-air.
-	for x := int64(-2); x <= 2; x++ {
-		for y := int64(62); y <= 67; y++ {
-			for z := int64(-2); z <= 22; z++ {
-				a.mcAgentWorld.HandleBlockUpdate(x, y, z, 0)
-			}
-		}
-	}
+	// The line-of-sight check needs real observed air along both rays.
+	loadPortalTestChunks(t, a, -2, -2, 2, 22)
 	a.mcAgentWorld.HandleBlockUpdate(0, 64, 20, int32(netherStateID)) // far
 	a.mcAgentWorld.HandleBlockUpdate(0, 64, 3, int32(endStateID))     // near
 

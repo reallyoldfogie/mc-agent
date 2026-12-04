@@ -22,6 +22,7 @@ func buildObsidianFrame(t *testing.T, a *agent, origin models.V3, axis string, w
 		dx, dz = 0, 1
 	}
 	x0, y0, z0 := int(origin.X), int(origin.Y), int(origin.Z)
+	loadPortalTestChunks(t, a, x0-1, z0-1, x0+dx*(width+2)+1, z0+dz*(width+2)+1)
 
 	setBlock := func(x, y, z int, obsidian bool) {
 		stateID := int32(0)

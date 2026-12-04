@@ -1,6 +1,10 @@
 package world
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
 
 func TestSetGetBlockOverrideRoundTrips(t *testing.T) {
 	m := NewManager(nil, EventsListener{}, nil)
@@ -77,6 +81,7 @@ func TestClearAllOverridesRemovesEverything(t *testing.T) {
 // cover directly.
 func TestGetBlockAtPrefersOverrideOverLoadedChunkData(t *testing.T) {
 	m := NewManager(nil, EventsListener{}, nil)
+	require.NoError(t, m.HandleChunkLoad(0, 0, loadedAirPayload()))
 	m.HandleBlockUpdate(5, 64, 5, 99)
 
 	got, ok := m.GetBlockAt(5, 64, 5)

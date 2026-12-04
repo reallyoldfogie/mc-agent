@@ -64,8 +64,9 @@ type ChunkData struct {
 
 	// Cached decoded sections (lazy populated and sized on first access —
 	// see getOrLoadSection)
-	sections     []*Section
-	sectionsLock sync.RWMutex
+	sections         []*Section
+	sectionAttempted []bool // Cached lazy decode failures; nil sections remain unknown.
+	sectionsLock     sync.RWMutex
 
 	// Light data, keyed by light-section slot index — see lightSlotForY's
 	// doc comment for the slot<->world-Y mapping. Populated from
@@ -243,28 +244,36 @@ type Section struct {
 // GetBlockAt returns the block state ID at the given chunk-relative coordinates.
 // x and z should be 0-15, y is the world Y coordinate.
 func (c *ChunkData) GetBlockAt(x, y, z int) uint32 {
+	stateID, _ := c.getBlockAtStatus(x, y, z)
+	return stateID
+}
+
+// getBlockAtStatus keeps lazy decode failure distinct from valid loaded air.
+func (c *ChunkData) getBlockAtStatus(x, y, z int) (uint32, bool) {
 	minSectionY, sectionCount := c.effBounds()
 
 	// Calculate section index
 	sectionIdx := y >> 4 // y / 16
 	sectionSlotIdx := sectionIdx - int(minSectionY)
 
-	// Bounds check
+	// Y outside the dimension's build height is permanently known air - not a
+	// lazy decode failure that could resolve differently once the chunk
+	// loads, so it must not read as "unknown" the way a failed section does.
 	if sectionSlotIdx < 0 || sectionSlotIdx >= int(sectionCount) {
-		return 0 // Air for out of bounds
+		return 0, true
 	}
 
 	// Get or load section
 	section := c.getOrLoadSection(sectionSlotIdx)
 	if section == nil {
-		return 0 // Air if section couldn't be loaded
+		return 0, false
 	}
 
 	// Calculate block index within section
 	localY := y & 15 // y % 16
 	blockIdx := localY*SECTION_WIDTH*SECTION_WIDTH + z*SECTION_WIDTH + x
 
-	return section.getBlockAt(blockIdx)
+	return section.getBlockAt(blockIdx), true
 }
 
 // ApplyBiomeUpdate re-parses a ClientboundChunkBiomes update's raw data (one
@@ -323,12 +332,14 @@ func (c *ChunkData) getOrLoadSection(sectionSlotIdx int) *Section {
 	// Fast path: check cache with read lock
 	c.sectionsLock.RLock()
 	var section *Section
+	attempted := false
 	if c.sections != nil {
 		section = c.sections[sectionSlotIdx]
+		attempted = c.sectionAttempted != nil && c.sectionAttempted[sectionSlotIdx]
 	}
 	c.sectionsLock.RUnlock()
 
-	if section != nil {
+	if section != nil || attempted {
 		return section
 	}
 
@@ -344,15 +355,19 @@ func (c *ChunkData) getOrLoadSection(sectionSlotIdx int) *Section {
 		_, sectionCount := c.effBounds()
 		c.sections = make([]*Section, sectionCount)
 	}
+	if c.sectionAttempted == nil {
+		c.sectionAttempted = make([]bool, len(c.sections))
+	}
 
 	// Double check after acquiring write lock
-	if c.sections[sectionSlotIdx] != nil {
+	if c.sections[sectionSlotIdx] != nil || c.sectionAttempted[sectionSlotIdx] {
 		return c.sections[sectionSlotIdx]
 	}
 
 	// Load the section from raw data
 	section = c.loadSection(sectionSlotIdx)
 	c.sections[sectionSlotIdx] = section
+	c.sectionAttempted[sectionSlotIdx] = true
 	return section
 }
 
@@ -360,7 +375,7 @@ func (c *ChunkData) getOrLoadSection(sectionSlotIdx int) *Section {
 // Sections are stored sequentially in the raw data.
 func (c *ChunkData) loadSection(targetIdx int) *Section {
 	if c.RawData == nil || len(c.RawData) == 0 {
-		return &Section{BitsPerEntry: 0, SingleValue: 0} // Empty section = air
+		return nil
 	}
 
 	reader := bytes.NewReader(c.RawData)
@@ -368,15 +383,12 @@ func (c *ChunkData) loadSection(targetIdx int) *Section {
 	// Skip sections before target
 	for i := 0; i < targetIdx; i++ {
 		if err := skipSection(reader, c.UseCalculatedDataLen, c.HasFluidCount); err != nil {
-			// A real decode error here silently falls back to treating the
-			// section as air, which previously made a corrupt/misaligned
-			// parse indistinguishable from a legitimately empty section. Log
-			// it so a stream desync is visible instead of manifesting only as
-			// "ground never detected".
+			// Keep decode failure unknown and log once per requested
+			// section so stream desynchronization remains diagnosable.
 			utils.SafeLogger(c.logger).Warn("[ChunkData.loadSection] skipSection failed",
 				"chunkX", c.X, "chunkZ", c.Z, "targetIdx", targetIdx, "sectionIdx", i, "error", err,
 				"rawLen", len(c.RawData), "useCalcLen", c.UseCalculatedDataLen, "hasFluidCount", c.HasFluidCount)
-			return &Section{BitsPerEntry: 0, SingleValue: 0}
+			return nil
 		}
 	}
 
@@ -386,7 +398,7 @@ func (c *ChunkData) loadSection(targetIdx int) *Section {
 		utils.SafeLogger(c.logger).Warn("[ChunkData.loadSection] parseSection failed",
 			"chunkX", c.X, "chunkZ", c.Z, "targetIdx", targetIdx, "error", err,
 			"rawLen", len(c.RawData), "useCalcLen", c.UseCalculatedDataLen, "hasFluidCount", c.HasFluidCount)
-		return &Section{BitsPerEntry: 0, SingleValue: 0}
+		return nil
 	}
 
 	return section
@@ -552,6 +564,9 @@ func parsePaletteContainer(r *bytes.Reader, sectionSize int, useCalculatedLen bo
 		return nil, err
 	}
 	pd.bitsPerEntry = bpe
+	if bpe > 32 {
+		return nil, io.ErrUnexpectedEOF
+	}
 
 	if bpe == 0 {
 		// Single-valued palette
@@ -563,9 +578,13 @@ func parsePaletteContainer(r *bytes.Reader, sectionSize int, useCalculatedLen bo
 		// In pre-1.21.5, there's a data array length VarInt (should be 0)
 		// In 1.21.5+, there's no data array length field
 		if !useCalculatedLen {
-			_, err = readVarInt(r)
+			var dataLength int32
+			dataLength, err = readVarInt(r)
 			if err != nil {
 				return nil, err
+			}
+			if dataLength != 0 {
+				return nil, io.ErrUnexpectedEOF
 			}
 		}
 		return pd, nil
@@ -581,6 +600,9 @@ func parsePaletteContainer(r *bytes.Reader, sectionSize int, useCalculatedLen bo
 			return nil, err
 		}
 
+		if paletteLen <= 0 || int(paletteLen) > sectionSize || int(paletteLen) > r.Len() {
+			return nil, io.ErrUnexpectedEOF
+		}
 		pd.palette = make([]uint32, paletteLen)
 		for i := 0; i < int(paletteLen); i++ {
 			val, err := readVarInt(r)
@@ -607,6 +629,10 @@ func parsePaletteContainer(r *bytes.Reader, sectionSize int, useCalculatedLen bo
 		dataLen = int(dataLenVar)
 	}
 
+	expectedLength := (sectionSize + 64/int(bpe) - 1) / (64 / int(bpe))
+	if dataLen != expectedLength || dataLen > r.Len()/8 {
+		return nil, io.ErrUnexpectedEOF
+	}
 	pd.dataArray = make([]uint64, dataLen)
 	for i := 0; i < dataLen; i++ {
 		if err := binary.Read(r, binary.BigEndian, &pd.dataArray[i]); err != nil {
@@ -614,6 +640,13 @@ func parsePaletteContainer(r *bytes.Reader, sectionSize int, useCalculatedLen bo
 		}
 	}
 
+	if !pd.isDirect {
+		for index := range sectionSize {
+			if int(getPackedIndex(index, bpe, pd.dataArray)) >= len(pd.palette) {
+				return nil, io.ErrUnexpectedEOF
+			}
+		}
+	}
 	return pd, nil
 }
 
@@ -626,6 +659,9 @@ func skipPaletteContainer(r *bytes.Reader, sectionSize int, useCalculatedLen boo
 	if err != nil {
 		return err
 	}
+	if bpe > 32 {
+		return io.ErrUnexpectedEOF
+	}
 
 	if bpe == 0 {
 		// Single-valued: skip palette value
@@ -635,9 +671,13 @@ func skipPaletteContainer(r *bytes.Reader, sectionSize int, useCalculatedLen boo
 		// In pre-1.21.5, there's a data array length VarInt (should be 0)
 		// In 1.21.5+, there's no data array length field
 		if !useCalculatedLen {
-			_, err = readVarInt(r)
+			var dataLength int32
+			dataLength, err = readVarInt(r)
 			if err != nil {
 				return err
+			}
+			if dataLength != 0 {
+				return io.ErrUnexpectedEOF
 			}
 		}
 		return nil
@@ -649,6 +689,9 @@ func skipPaletteContainer(r *bytes.Reader, sectionSize int, useCalculatedLen boo
 		paletteLen, err := readVarInt(r)
 		if err != nil {
 			return err
+		}
+		if paletteLen <= 0 || int(paletteLen) > sectionSize || int(paletteLen) > r.Len() {
+			return io.ErrUnexpectedEOF
 		}
 		for i := 0; i < int(paletteLen); i++ {
 			if _, err := readVarInt(r); err != nil {
@@ -674,6 +717,10 @@ func skipPaletteContainer(r *bytes.Reader, sectionSize int, useCalculatedLen boo
 	}
 
 	// Skip dataLen * 8 bytes (each long is 8 bytes)
+	expectedLength := (sectionSize + 64/int(bpe) - 1) / (64 / int(bpe))
+	if dataLen != expectedLength || dataLen > r.Len()/8 {
+		return io.ErrUnexpectedEOF
+	}
 	_, err = r.Seek(int64(dataLen)*8, io.SeekCurrent)
 	return err
 }

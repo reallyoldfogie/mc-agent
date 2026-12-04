@@ -202,27 +202,22 @@ func versionHasFluidCount(version string) bool {
 }
 
 // GetBlockAt returns the block state ID at the given world coordinates.
-// The second return value indicates whether the chunk is loaded:
-//   - true: chunk is loaded (stateID is valid, may be 0 for air)
-//   - false: chunk is not loaded (stateID should be ignored)
+// The second return value indicates whether the requested block payload is
+// available and decoded. Light-only placeholders, isolated overrides and
+// malformed sections are unknown, not air. Valid loaded air returns (0, true).
 func (m *Manager) GetBlockAt(x, y, z float64) (uint32, bool) {
 	// Convert floats to block coordinates using floor
 	bx, by, bz := toBlockCoords(x, y, z)
-
-	// Check block overrides first (single block updates from packets)
-	if stateID, ok := m.getBlockOverride(bx, by, bz); ok {
-		return stateID, true
-	}
 
 	// Calculate chunk position
 	chunkX := int32(bx) >> 4 // x / 16
 	chunkZ := int32(bz) >> 4 // z / 16
 	pos := ChunkPos{X: chunkX, Z: chunkZ}
 
-	// Get chunk with read lock
+	// Hold the chunk stable through lazy decode and override lookup.
 	m.mu.RLock()
+	defer m.mu.RUnlock()
 	chunk, exists := m.Columns[pos]
-	m.mu.RUnlock()
 
 	// Return false if chunk not loaded
 	if !exists || chunk == nil {
@@ -233,8 +228,15 @@ func (m *Manager) GetBlockAt(x, y, z float64) (uint32, bool) {
 	relX := int(bx) & 15 // x % 16
 	relZ := int(bz) & 15 // z % 16
 
-	// Use ChunkData's GetBlockAt method
-	return chunk.GetBlockAt(relX, int(by), relZ), true
+	stateID, loaded := chunk.getBlockAtStatus(relX, int(by), relZ)
+	if !loaded {
+		return 0, false
+	}
+	// Overrides are meaningful only on top of available section data.
+	if override, exists := m.getBlockOverride(bx, by, bz); exists {
+		return override, true
+	}
+	return stateID, true
 }
 
 // GetBiomeAt returns the biome registry ID at the given block coordinates.
@@ -584,10 +586,9 @@ func (m *Manager) HandleChunkLoad(chunkX, chunkZ int32, data []byte) error {
 	// Store the chunk
 	m.mu.Lock()
 	m.Columns[pos] = chunk
-	m.mu.Unlock()
-
 	// Clear any overrides for this chunk since we have fresh data
 	m.clearOverridesForChunk(chunkX, chunkZ)
+	m.mu.Unlock()
 
 	// Notify listener
 	if m.events.LoadChunk != nil {
@@ -603,10 +604,9 @@ func (m *Manager) HandleChunkUnload(chunkX, chunkZ int32) error {
 	// Remove the chunk
 	m.mu.Lock()
 	delete(m.Columns, pos)
-	m.mu.Unlock()
-
 	// Clear overrides for this chunk
 	m.clearOverridesForChunk(chunkX, chunkZ)
+	m.mu.Unlock()
 
 	// Notify listener
 	if m.events.UnloadChunk != nil {
@@ -617,11 +617,15 @@ func (m *Manager) HandleChunkUnload(chunkX, chunkZ int32) error {
 
 // HandleBlockUpdate updates a single block in the world.
 func (m *Manager) HandleBlockUpdate(x, y, z int64, blockStateID int32) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	m.setBlockOverride(x, y, z, uint32(blockStateID))
 }
 
 // HandleSectionBlocksUpdate updates multiple blocks in a section.
 func (m *Manager) HandleSectionBlocksUpdate(blocks []models.BlockUpdate) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	for _, block := range blocks {
 		m.setBlockOverride(block.X, block.Y, block.Z, uint32(block.BlockStateID))
 	}
@@ -640,9 +644,8 @@ func (m *Manager) HandleSectionBlocksUpdate(blocks []models.BlockUpdate) {
 func (m *Manager) Reset() {
 	m.mu.Lock()
 	m.Columns = make(map[ChunkPos]*ChunkData)
-	m.mu.Unlock()
-
 	m.clearAllOverrides()
+	m.mu.Unlock()
 
 	m.worldTimeMu.Lock()
 	m.worldAge = -1
