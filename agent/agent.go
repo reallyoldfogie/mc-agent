@@ -1644,6 +1644,22 @@ func (a *agent) Close(ctx context.Context) error {
 	a.cancel()
 	a.cancel = nil
 	a.lifecycleMu.Unlock()
+	// Cancelling a.ctx above only makes HandleGame's and Conn's read loops
+	// notice and exit next time their `select{ctx.Done()/default: blocking
+	// read}` gets re-evaluated - which, if a loop is idle-blocked on the
+	// socket read in the default branch (nothing more coming from the
+	// server), may never happen on its own. That leaves the real TCP
+	// connection - and the player's server-side session - open indefinitely
+	// even though Close() has already returned. Force the socket closed
+	// directly so any blocked read gets an immediate I/O error and the
+	// Minecraft server actually sees the disconnect. Found 2026-12-05: three
+	// bots scaled out of a live run stayed logged in and frozen for 24h+
+	// because of exactly this.
+	if a.client != nil {
+		if err := a.client.Close(); err != nil {
+			a.logf("[Agent %s] error closing client connection: %v", a.cfg.Name, err)
+		}
+	}
 	a.wg.Wait()
 	if a.rec != nil {
 		// Generate auto-camera timeline before closing the recorder.
