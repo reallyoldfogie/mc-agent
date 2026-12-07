@@ -1655,7 +1655,14 @@ func (a *agent) Close(ctx context.Context) error {
 	// Minecraft server actually sees the disconnect. Found 2026-12-05: three
 	// bots scaled out of a live run stayed logged in and frozen for 24h+
 	// because of exactly this.
-	if a.client != nil {
+	// Guard against a.client.Conn() being nil: Close() can run on an agent
+	// whose connection attempt never got far enough to set the underlying
+	// *Conn (e.g. torn down mid-reconnect, see recoverFromDisconnect call
+	// sites), and bot.Client.Close() dereferences it unconditionally -
+	// found live 2026-12-06 as a SIGSEGV panic (nil pointer) that crashed
+	// the whole trainer process during a reconnect, the very path this
+	// force-close was added for.
+	if a.client != nil && a.client.Conn() != nil {
 		if err := a.client.Close(); err != nil {
 			a.logf("[Agent %s] error closing client connection: %v", a.cfg.Name, err)
 		}
