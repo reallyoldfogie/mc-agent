@@ -1482,16 +1482,25 @@ func (a *agent) onSetEntityMetadata(p pk.Packet) error {
 		for _, entry := range entries {
 			switch int(entry.Key) {
 			case int(models.EntityMetadataKeyBoatVariant):
-				if variantVal, ok := entry.Value.(int32); ok {
-					e.BoatVariant = models.BoatVariant(variantVal)
+				// HandlerInteger entries decode to *pk.VarInt, not a bare
+				// int32 - see models.BasicMetadataProcessor's own
+				// HandlerInteger case for the authoritative pattern; the
+				// direct .(int32) form here never matched (see
+				// docs/bugs/metadata-key-type-assertions-never-match.md,
+				// mc-rsi-trainer, untracked).
+				if variantVal, ok := entry.Value.(*pk.VarInt); ok && variantVal != nil {
+					e.BoatVariant = models.BoatVariant(*variantVal)
 				}
 			case int(models.EntityMetadataKeyBoatPaddleLeft):
-				if paddleVal, ok := entry.Value.(bool); ok {
-					e.BoatPaddleLeft = paddleVal
+				// HandlerBoolean entries decode to *pk.Boolean, not a bare
+				// bool - the direct .(bool) form here never matched (same
+				// bug as BoatVariant above).
+				if paddleVal, ok := entry.Value.(*pk.Boolean); ok && paddleVal != nil {
+					e.BoatPaddleLeft = bool(*paddleVal)
 				}
 			case int(models.EntityMetadataKeyBoatPaddleRight):
-				if paddleVal, ok := entry.Value.(bool); ok {
-					e.BoatPaddleRight = paddleVal
+				if paddleVal, ok := entry.Value.(*pk.Boolean); ok && paddleVal != nil {
+					e.BoatPaddleRight = bool(*paddleVal)
 				}
 			case int(models.EntityMetadataKeyPassiveChild):
 				// Key 16 means different things on different entity-type
@@ -1512,10 +1521,16 @@ func (a *agent) onSetEntityMetadata(p pk.Packet) error {
 				// as every other gated case here.
 				switch {
 				case a.IsMountedEntityHappyGhast(e.EntityType):
-					if babyVal, ok := entry.Value.(bool); ok {
-						e.IsBaby = babyVal
+					// HandlerBoolean entries decode to *pk.Boolean, not a
+					// bare bool - the direct .(bool) form here never
+					// matched (see
+					// docs/bugs/metadata-key-type-assertions-never-match.md,
+					// mc-rsi-trainer, untracked; same bug the Warden case
+					// below had for its own HandlerInteger entries).
+					if babyVal, ok := entry.Value.(*pk.Boolean); ok && babyVal != nil {
+						e.IsBaby = bool(*babyVal)
 						e.HasIsBaby = true
-						a.logf("[onSetEntityMetadata] Entity %d happy ghast is_baby=%v", entityID, babyVal)
+						a.logf("[onSetEntityMetadata] Entity %d happy ghast is_baby=%v", entityID, e.IsBaby)
 					}
 				case a.isWardenEntityType(e.EntityType):
 					// HandlerInteger entries decode to *pk.VarInt, not a
@@ -1540,10 +1555,14 @@ func (a *agent) onSetEntityMetadata(p pk.Packet) error {
 				if !a.IsMountedEntityHappyGhast(e.EntityType) {
 					continue
 				}
-				if stillVal, ok := entry.Value.(bool); ok {
-					e.HappyGhastStayingStill = stillVal
+				// HandlerBoolean entries decode to *pk.Boolean, not a bare
+				// bool - the direct .(bool) form here never matched (see
+				// docs/bugs/metadata-key-type-assertions-never-match.md,
+				// mc-rsi-trainer, untracked).
+				if stillVal, ok := entry.Value.(*pk.Boolean); ok && stillVal != nil {
+					e.HappyGhastStayingStill = bool(*stillVal)
 					e.HasHappyGhastStayingStill = true
-					a.logf("[onSetEntityMetadata] Entity %d happy ghast staying_still=%v", entityID, stillVal)
+					a.logf("[onSetEntityMetadata] Entity %d happy ghast staying_still=%v", entityID, e.HappyGhastStayingStill)
 				}
 			case int(models.EntityMetadataKeyHorseFlags):
 				// Key 17 is only the horse flags byte on AbstractHorseEntity
