@@ -12,6 +12,7 @@ func TestAvoidProfileForKnownMobTypesReturnsTheirOwnProfile(t *testing.T) {
 		{"pillager", avoidDangerProfile{SafeRadius: 10, VisibilityGated: true}},
 		{"evoker", avoidDangerProfile{SafeRadius: 14, VisibilityGated: true}},
 		{"vex", avoidDangerProfile{SafeRadius: 8, VisibilityGated: false}},
+		{"warden", avoidDangerProfile{SafeRadius: 16, VisibilityGated: false}},
 	}
 	for _, c := range cases {
 		if got := avoidProfileFor(c.mobType); got != c.want {
@@ -36,19 +37,34 @@ func TestAvoidProfileForUnlistedMobTypeReturnsDefault(t *testing.T) {
 	}
 }
 
-// TestAvoidProfileForWardenReturnsDefault regression-pins the Phase B2
-// deferral itself (docs/plans/27-stealth-avoidance-task-kind.md, local to
-// mc-rsi-trainer and untracked): the wire metadata-key index Minecraft
-// assigns WardenEntity.ANGER hasn't been derived yet (likely by counting
-// DataTracker/SynchedEntityData registrations up the class hierarchy in
-// decompiled source, mc-agent's own established method for this kind of
-// key — see models/metadata_keys.go — not necessarily a live RCON
-// capture) — this must keep failing loudly if someone adds a "warden"
-// entry to avoidProfiles without having derived and verified that key
-// first.
-func TestAvoidProfileForWardenReturnsDefault(t *testing.T) {
-	if got := avoidProfileFor("minecraft:warden"); got != defaultAvoidProfile {
-		t.Errorf("avoidProfileFor(%q) = %+v, want defaultAvoidProfile %+v (Phase B2 not yet landed)", "minecraft:warden", got, defaultAvoidProfile)
+// TestAvoidProfileForWardenReturnsItsOwnProfile confirms Phase B2's Warden
+// entry (docs/plans/27-stealth-avoidance-task-kind.md, local to
+// mc-rsi-trainer and untracked) is wired in, not the generic default: the
+// 16-block vibration-listener range (VibrationCallback.RANGE), wall-
+// indifferent like the Vex entry but for an unrelated reason (vibration,
+// not wall-clipping).
+func TestAvoidProfileForWardenReturnsItsOwnProfile(t *testing.T) {
+	want := avoidDangerProfile{SafeRadius: 16, VisibilityGated: false}
+	for _, v := range []string{"warden", "minecraft:warden", "Warden", "MINECRAFT:WARDEN"} {
+		if got := avoidProfileFor(v); got != want {
+			t.Errorf("avoidProfileFor(%q) = %+v, want %+v", v, got, want)
+		}
+	}
+	if got := avoidProfileFor("minecraft:warden"); got == defaultAvoidProfile {
+		t.Errorf("avoidProfileFor(%q) = defaultAvoidProfile, want its own Warden-specific entry", "minecraft:warden")
+	}
+}
+
+func TestIsWardenMobType(t *testing.T) {
+	for _, v := range []string{"warden", "minecraft:warden", "Warden", "  WARDEN  "} {
+		if !isWardenMobType(v) {
+			t.Errorf("isWardenMobType(%q) = false, want true", v)
+		}
+	}
+	for _, v := range []string{"", "vex", "minecraft:zombie"} {
+		if isWardenMobType(v) {
+			t.Errorf("isWardenMobType(%q) = true, want false", v)
+		}
 	}
 }
 

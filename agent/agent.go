@@ -440,6 +440,15 @@ type agent struct {
 	poseRegistry      *models.EntityPoseRegistry
 	attributeDefaults *models.EntityAttributeDefaultsRegistry
 
+	// lastHeardWardenSoundMu/lastHeardWardenSound hold the position and
+	// time of the most recent recognized Warden roar/sonic-boom/
+	// attack-impact sound (agent/sound.go's onSoundPacket) - a one-time
+	// directional "fix," not continuous tracking (docs/plans/
+	// 27-stealth-avoidance-task-kind.md Phase B2, local to mc-rsi-trainer
+	// and untracked). See GetLastHeardWardenSound.
+	lastHeardWardenSoundMu sync.Mutex
+	lastHeardWardenSound   heardWardenSound
+
 	// critical error handling
 	criticalErrorMu sync.Mutex
 	criticalError   error

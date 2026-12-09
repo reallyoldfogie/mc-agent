@@ -135,18 +135,18 @@ const (
 	// (PassiveEntity) to reach 17 — and FireworkShooterEntityID's own
 	// cross-version verification (1.21.1, 1.21.11, 26.1 all agreeing) is
 	// independent evidence that nothing upstream of these branches shifted
-	// across that whole span. Converging with those two already-verified
-	// data points makes 16 a confident derivation, not a guess — but
-	// unlike those two, this specific value has NOT yet been independently
-	// confirmed by counting the actual decompiled 1.21.x source (only
-	// azalea's generated mc26.1-era source), nor by a live RCON capture
-	// cross-checked against `data get entity <warden-selector> anger`'s
-	// own NBT-reported value (docs/plans/27's own suggested cross-check).
-	// Treat as provisional until one of those confirms it — per the user's
-	// own standing correction, do NOT assume this index holds unchanged
-	// for every MC protocol version this project targets without that
-	// check; see testing/warden_metadata_test.go for the live
-	// confirmation attempt.
+	// across that whole span.
+	//
+	// Live-confirmed 2026-12-09 against both 1.21.1 and 1.21.11
+	// (testing/warden_metadata_test.go's TestWardenAngerMetadataKeyMatchesNBT,
+	// run against both via WardenMetadataSuite): a real AI-enabled Warden
+	// provoked to anger 149 reports CLIENT_ANGER_LEVEL=149 at key 16 on
+	// both versions, matching `data get entity ... anger`'s own
+	// NBT-reported value exactly on each. No longer provisional for that
+	// span — not independently re-checked against every
+	// minimalStandardVersionTests entry in between, only the early/late
+	// pair, the same sampling FireworkShooterEntityID's own cross-version
+	// note above used.
 	EntityMetadataKeyWardenAnger EntityMetadataKeyType = 16
 )
 

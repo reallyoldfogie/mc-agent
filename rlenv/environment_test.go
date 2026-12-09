@@ -75,13 +75,15 @@ func TestObservationSizeAndActionSpace(t *testing.T) {
 	// isSneaking, added alongside ActionStartSneak/ActionStopSneak by
 	// docs/plans/27-stealth-avoidance-task-kind.md (local/untracked) Phase
 	// A; 97-101 are avoidDx/Dy/Dz/avoidVisible/goalAvoidActive, added by
-	// that same plan's Phase B — see observation.go's own doc comment on
-	// observationSize for the full layout. This exact value is also what
-	// makes cmd/rl-train's EnvironmentID ("mc-agent-rlenv:actions=%d:obs=%d")
-	// automatically reject an old checkpoint trained against a shorter
-	// observation.
-	if got := env.ObservationSize(); got != 102 {
-		t.Fatalf("ObservationSize() = %d, want 102", got)
+	// that same plan's Phase B; 102-108 are
+	// avoidWardenAngerNorm/avoidWardenRoaring/avoidHeardWardenDx/Dy/Dz/
+	// Age/Known, added by that same plan's Phase B2 — see observation.go's
+	// own doc comment on observationSize for the full layout. This exact
+	// value is also what makes cmd/rl-train's EnvironmentID
+	// ("mc-agent-rlenv:actions=%d:obs=%d") automatically reject an old
+	// checkpoint trained against a shorter observation.
+	if got := env.ObservationSize(); got != 109 {
+		t.Fatalf("ObservationSize() = %d, want 109", got)
 	}
 	if got := env.ActionSpace(); got != rlenv.NumActions {
 		t.Fatalf("ActionSpace() = %d, want %d", got, rlenv.NumActions)
@@ -96,8 +98,8 @@ func TestResetCapturesOriginAndPosesTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reset: %v", err)
 	}
-	if len(obs.Values) != 102 {
-		t.Fatalf("len(obs.Values) = %d, want 102 (see TestObservationSizeAndActionSpace's own comment)", len(obs.Values))
+	if len(obs.Values) != env.ObservationSize() {
+		t.Fatalf("len(obs.Values) = %d, want %d (see TestObservationSizeAndActionSpace's own comment)", len(obs.Values), env.ObservationSize())
 	}
 	if dx := obs.Values[0]; dx != 5 {
 		t.Fatalf("dx = %v, want 5 (target offset)", dx)
@@ -4464,5 +4466,164 @@ func TestStepAvoidFailureFiresForNonVisibilityGatedTargetEvenOutOfSight(t *testi
 	// The observation stays LOS-gated regardless - the policy never saw this coming.
 	if got := result.Observation.Values[100]; got != 0 {
 		t.Fatalf("avoidVisible = %v, want 0 (still LOS-gated even though it's VisibilityGated:false for reward purposes)", got)
+	}
+}
+
+// Phase B2 tests (same plan, local to mc-rsi-trainer and untracked).
+// Indices 102-103 are avoidWardenAngerNorm/avoidWardenRoaring, gated on
+// avoidVisible AND the target resolving to a Warden; 104-108 are
+// avoidHeardWardenDx/Dy/Dz/Age/Known, never gated on avoidVisible or on
+// AvoidTargetMobType at all — see observation.go's own doc comment.
+
+func TestStepWardenAngerAndPoseReflectedInObservationWhenVisible(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setAvoidTarget("minecraft:warden", 42, 3, 0, 4)
+	agent.setWardenAnger(42, 90)
+	agent.setWardenPose(42, "roaring")
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:warden"
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[102]; got != float32(90)/150 {
+		t.Fatalf("avoidWardenAngerNorm = %v, want %v", got, float32(90)/150)
+	}
+	if got := result.Observation.Values[103]; got != 1 {
+		t.Fatalf("avoidWardenRoaring = %v, want 1", got)
+	}
+}
+
+// TestStepWardenAngerAndPoseZeroedWhenTargetIsNotAWarden confirms the
+// Warden-specific fields stay zero for any other avoid target type, even
+// though it's visible - anger/pose only ever mean something for a Warden.
+func TestStepWardenAngerAndPoseZeroedWhenTargetIsNotAWarden(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setAvoidTarget("minecraft:vindicator", 9, 3, 0, 0)
+	agent.setWardenAnger(9, 90)
+	agent.setWardenPose(9, "roaring")
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:vindicator"
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[102]; got != 0 {
+		t.Fatalf("avoidWardenAngerNorm = %v, want 0 (not a warden)", got)
+	}
+	if got := result.Observation.Values[103]; got != 0 {
+		t.Fatalf("avoidWardenRoaring = %v, want 0 (not a warden)", got)
+	}
+}
+
+// TestStepWardenAngerAndPoseZeroedWhenNotVisible confirms the gate matches
+// avoidVisible, not mere tracking-range presence - the 2026-12-08
+// line-of-sight correction in plan 27's gap-3 resolution.
+func TestStepWardenAngerAndPoseZeroedWhenNotVisible(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setWardenAnger(42, 90)
+	agent.setWardenPose(42, "roaring")
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:warden"
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[102]; got != 0 {
+		t.Fatalf("avoidWardenAngerNorm = %v, want 0 (not visible)", got)
+	}
+	if got := result.Observation.Values[103]; got != 0 {
+		t.Fatalf("avoidWardenRoaring = %v, want 0 (not visible)", got)
+	}
+}
+
+func TestStepHeardWardenSoundNeverHeardObservationIsZeroed(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	for i := 104; i <= 108; i++ {
+		if got := result.Observation.Values[i]; got != 0 {
+			t.Fatalf("Values[%d] = %v, want 0 (never heard)", i, got)
+		}
+	}
+}
+
+// TestStepHeardWardenSoundReflectedInObservationWithoutAvoidTargetConfigured
+// confirms the heard-sound feature fires independent of
+// Config.AvoidTargetMobType - hearing doesn't require targeting a Warden
+// this episode.
+func TestStepHeardWardenSoundReflectedInObservationWithoutAvoidTargetConfigured(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	agent.setHeardWardenSound(3, 0, 4, 7.5)
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[104]; got != 3 {
+		t.Fatalf("avoidHeardWardenDx = %v, want 3", got)
+	}
+	if got := result.Observation.Values[105]; got != 0 {
+		t.Fatalf("avoidHeardWardenDy = %v, want 0", got)
+	}
+	if got := result.Observation.Values[106]; got != 4 {
+		t.Fatalf("avoidHeardWardenDz = %v, want 4", got)
+	}
+	if got := result.Observation.Values[107]; got != 7.5 {
+		t.Fatalf("avoidHeardWardenAge = %v, want 7.5", got)
+	}
+	if got := result.Observation.Values[108]; got != 1 {
+		t.Fatalf("avoidHeardWardenKnown = %v, want 1", got)
+	}
+}
+
+// TestStepHeardWardenSoundAgeIsCappedWhenNormalized confirms the
+// normalize=true path caps/scales age by wardenHeardAgeCapSeconds rather
+// than growing unbounded.
+func TestStepHeardWardenSoundAgeIsCappedWhenNormalized(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	cfg := testConfig()
+	cfg.NormalizeObservation = true
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	agent.setHeardWardenSound(0, 0, 0, 300)
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[107]; got != 1 {
+		t.Fatalf("avoidHeardWardenAge (normalized) = %v, want 1 (capped)", got)
+	}
+	if got := result.Observation.Values[108]; got != 1 {
+		t.Fatalf("avoidHeardWardenKnown = %v, want 1", got)
 	}
 }

@@ -20,6 +20,13 @@ type wardenAngerGetter interface {
 	GetWardenAnger(entityID int32) (anger int32, known bool)
 }
 
+// heardWardenSoundGetter exposes agent.GetLastHeardWardenSound (agent/sound.go),
+// Phase B2's heard-bearing/staleness feature - docs/plans/
+// 27-stealth-avoidance-task-kind.md's gap-3 resolution.
+type heardWardenSoundGetter interface {
+	GetLastHeardWardenSound() (x, y, z, secondsAgo float64, known bool)
+}
+
 // WardenMetadataSuite live-confirms the derived metadata key index for
 // WardenEntity's own CLIENT_ANGER_LEVEL tracked field
 // (models.EntityMetadataKeyWardenAnger = 16, docs/plans/27-stealth-avoidance-task-kind.md
@@ -29,15 +36,23 @@ type wardenAngerGetter interface {
 // constant's own doc comment) - this test is the live half of confirming
 // that derivation, cross-referenced against the same value's own NBT-visible
 // form (`data get entity ... anger`), the way the design doc itself
-// suggested. Single-version smoke test, same reasoning as AvoidFlatSuite's
-// own doc comment: this isn't new protocol-handling surface, just confirming
-// a specific decoded value is live-correct.
+// suggested.
+//
+// Run against an early+late pair (1.21.1, 1.21.11) rather than every
+// minimalStandardVersionTests entry - this confirms one static field index
+// holds across the whole span this project's other hierarchy-position keys
+// (HorseFlags/FireworkShooterEntityID) were themselves cross-checked
+// against, not new per-version protocol-handling surface the way Phase A's
+// sneak/ladder work needed a fuller pass for.
 type WardenMetadataSuite struct {
 	VersionWorldSuite
 }
 
 func TestWardenMetadataSuite(t *testing.T) {
-	RunVersionWorldSuite(t, []models.VersionTest{{Name: "1.21.11", MCVersion: "1.21.11"}}, func() suite.TestingSuite {
+	RunVersionWorldSuite(t, []models.VersionTest{
+		{Name: "1.21.1", MCVersion: "1.21.1"},
+		{Name: "1.21.11", MCVersion: "1.21.11"},
+	}, func() suite.TestingSuite {
 		s := &WardenMetadataSuite{}
 		s.WorldGen = WorldGenFlat
 		s.Difficulty = DifficultyEasy
@@ -150,4 +165,30 @@ func (s *WardenMetadataSuite) TestWardenAngerMetadataKeyMatchesNBT() {
 
 	require.True(t, sawPositiveAnger,
 		"models.EntityMetadataKeyWardenAnger (16) should decode a positive CLIENT_ANGER_LEVEL after real combat damage; last known value was %d (known=%v) - if this fails, the derived key index needs re-deriving, not just a longer wait", lastAnger, lastKnown)
+
+	// Phase B2's heard-sound feature (agent/sound.go's onSoundPacket):
+	// logged only, non-fatal - a real roar/sonic_boom/attack_impact sound
+	// packet is NOT reliably producible within this test's own combat
+	// budget. Two things were tried and ruled out: (1) keeping this same
+	// combat loop running for its own full budget hoping to observe an
+	// organic roar never saw one (only entity.warden.hurt, from taking
+	// hits - melee retaliation against an already-adjacent attacker
+	// doesn't necessarily go through RoarTask's own distinct telegraph),
+	// and (2) RCON's own `/playsound` command reported success
+	// ("Played sound ... to ...") but never produced a decodable
+	// ClientboundSound packet here at all - plausibly a different wire
+	// encoding than what organic mob-vocalized sounds use, not
+	// investigated further. The actual decoding logic this smoke check
+	// would confirm is instead pinned down deterministically in
+	// agent/sound_test.go's
+	// TestOnSoundPacketRecognizesWardenRoarAndUpdatesHeardState, which
+	// hand-builds a correctly-encoded packet rather than depending on
+	// live AI timing or RCON's own packet choices.
+	if soundGetter, ok := leader.Agent.(heardWardenSoundGetter); ok {
+		if _, _, _, secondsAgo, known := soundGetter.GetLastHeardWardenSound(); known {
+			t.Logf("also heard a Warden sound %.2fs ago during this combat sequence", secondsAgo)
+		} else {
+			t.Logf("no Warden sound heard during this combat sequence (non-fatal, logged only - see agent/sound_test.go for the actual decoding check)")
+		}
+	}
 }

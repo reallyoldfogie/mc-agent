@@ -492,8 +492,8 @@ func (a *agent) isWardenEntityType(entityTypeID int32) bool {
 
 // GetWardenAnger reports a tracked Warden's last-known CLIENT_ANGER_LEVEL
 // (metadata key 16, 0-150) — see models.EntityMetadataKeyWardenAnger's own
-// doc comment on why this value is provisional. Mirrors
-// IsMountedEntityHappyGhastStayingStill's own shape exactly.
+// doc comment for its derivation and live cross-version confirmation.
+// Mirrors IsMountedEntityHappyGhastStayingStill's own shape exactly.
 func (a *agent) GetWardenAnger(entityID int32) (anger int32, known bool) {
 	a.entitiesMu.RLock()
 	defer a.entitiesMu.RUnlock()
@@ -503,6 +503,24 @@ func (a *agent) GetWardenAnger(entityID int32) (anger int32, known bool) {
 		return 0, false
 	}
 	return entity.WardenAnger, entity.HasWardenAnger
+}
+
+// GetEntityPoseName reports a tracked entity's last-seen EntityPose name
+// (e.g. "roaring" for a Warden's attack telegraph - docs/plans/
+// 27-stealth-avoidance-task-kind.md Phase B2, local to mc-rsi-trainer and
+// untracked). A direct entities-map lookup, not GetTrackedEntities' full
+// snapshot copy - this is called every rlenv Step for one specific entity
+// ID, so avoiding that copy's per-call allocation matters here in a way it
+// doesn't for GetTrackedEntities' own existing callers.
+func (a *agent) GetEntityPoseName(entityID int32) (poseName string, known bool) {
+	a.entitiesMu.RLock()
+	defer a.entitiesMu.RUnlock()
+
+	entity, exists := a.entities[entityID]
+	if !exists {
+		return "", false
+	}
+	return entity.PoseName, entity.HasPose
 }
 
 // IsMountedEntityHarnessed reports whether the given happy ghast has a

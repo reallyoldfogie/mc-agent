@@ -90,4 +90,27 @@ type LiveAgent interface {
 	// VisibilityGated:false case, where the whole point is a raw distance
 	// regardless of occlusion.
 	FindNearestEntityByType(entityType int32, x, y, z float64, honorPerceptionEffects bool) (entityID int32, distance float64, found bool)
+
+	// GetWardenAnger reports a tracked Warden's last-known
+	// CLIENT_ANGER_LEVEL (0-150) - see agent.GetWardenAnger's own doc
+	// comment. known is false until the server's first SetEntityMetadata
+	// for this field arrives. Used by Environment's Warden-specific
+	// observation reads, gated on avoidVisible (docs/plans/
+	// 27-stealth-avoidance-task-kind.md Phase B2, local to mc-rsi-trainer
+	// and untracked).
+	GetWardenAnger(entityID int32) (anger int32, known bool)
+
+	// GetEntityPoseName reports a tracked entity's last-seen EntityPose
+	// name (e.g. "roaring") - see agent.GetEntityPoseName's own doc
+	// comment. Used the same way GetWardenAnger is, for the
+	// avoidWardenRoaring observation feature.
+	GetEntityPoseName(entityID int32) (poseName string, known bool)
+
+	// GetLastHeardWardenSound reports the position and age (seconds
+	// since heard) of the most recently recognized Warden roar/
+	// sonic-boom/attack-impact sound - see agent.GetLastHeardWardenSound's
+	// own doc comment. known is false if none has ever been heard this
+	// connection. Not gated on avoidVisible or on AvoidTargetMobType at
+	// all - hearing doesn't require seeing or even targeting a Warden.
+	GetLastHeardWardenSound() (x, y, z, secondsAgo float64, known bool)
 }

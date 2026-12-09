@@ -1,6 +1,10 @@
 package rlenv
 
-import "github.com/reallyoldfogie/cRL-go/pkg/rl"
+import (
+	"math"
+
+	"github.com/reallyoldfogie/cRL-go/pkg/rl"
+)
 
 // observationSize is the fixed length of every rl.Observation this package
 // produces (Environment.ObservationSize). Feature layout — this is a fixed
@@ -482,12 +486,53 @@ import "github.com/reallyoldfogie/cRL-go/pkg/rl"
 //	          no new per-step action of its own, see Context in that plan.
 //	index 101: goalAvoidActive — 1.0 if Config.AvoidTargetMobType is set,
 //	          0.0 otherwise. Same role as goalCombatActive above.
+//	index 102: avoidWardenAngerNorm — the currently-visible avoid target's
+//	          CLIENT_ANGER_LEVEL (LiveAgent.GetWardenAnger) divided by
+//	          wardenMaxAnger (150); 0 unless avoidVisible is also true AND
+//	          Config.AvoidTargetMobType resolves to the Warden specifically
+//	          (isWardenMobType, avoid_profiles.go) — this value means
+//	          nothing for any other mob type. Real sensory data the client
+//	          genuinely receives over the protocol (the same field that
+//	          drives the Warden's visible tendril-pulse animation), not an
+//	          RCON-sourced shortcut — see docs/plans/
+//	          27-stealth-avoidance-task-kind.md (local/untracked) Phase
+//	          B2's gap-3 resolution and its 2026-12-08 line-of-sight
+//	          correction for why this is gated the same way avoidDx is,
+//	          not merely on tracking-range presence.
+//	index 103: avoidWardenRoaring — 1.0 under the same gate as index 102,
+//	          when the target's current Pose (LiveAgent.GetEntityPoseName)
+//	          is "roaring" — EntityPose's clearest "about to attack"
+//	          telegraph. 0 otherwise, including whenever index 102 is 0.
+//	index 104: avoidHeardWardenDx — the most recently heard Warden roar/
+//	          sonic-boom/attack-impact sound's position
+//	          (LiveAgent.GetLastHeardWardenSound) minus current X; 0 if
+//	          none has ever been heard this connection. Computed fresh
+//	          from the bot's current position every step, so it tracks
+//	          the bot's own movement even though the remembered sound
+//	          position itself goes stale as the Warden potentially moves —
+//	          deliberately never merged with avoidDx/Dy/Dz above (a
+//	          one-time directional "fix," not continuous tracking) and
+//	          deliberately NOT gated on avoidVisible/index 102's warden
+//	          check — hearing doesn't require seeing or even targeting a
+//	          Warden this episode.
+//	index 105: avoidHeardWardenDy — same, Y.
+//	index 106: avoidHeardWardenDz — same, Z.
+//	index 107: avoidHeardWardenAge — seconds since that sound was heard,
+//	          capped/normalized by wardenHeardAgeCapSeconds (30s); 0 if
+//	          never heard (ambiguous with "heard 0s ago" alone — index 108
+//	          disambiguates).
+//	index 108: avoidHeardWardenKnown — 1.0 if a Warden sound has ever been
+//	          heard this connection, 0.0 otherwise.
 //
 // Indices 97-101 are new relative to the 97-length observation every
-// currently-checkpointed policy was trained against — no exception from
-// this length's own rule, and additionally zero for every existing config
-// even after upgrading, since Config.AvoidTargetMobType defaults to empty.
-const observationSize = 102
+// policy checkpointed before Phase B was trained against; indices 102-108
+// are new again relative to that 102-length observation, for Phase B2 —
+// no exception from this length's own rule, and additionally zero for
+// every existing config even after upgrading, since
+// Config.AvoidTargetMobType defaults to empty (indices 102-103) and no
+// Warden sound is heard unless one is actually, really heard (104-108,
+// which don't depend on AvoidTargetMobType at all).
+const observationSize = 109
 
 // NormalizedObservation's scales (Config.NormalizeObservation): every feature
 // divided by the largest magnitude it normally takes, so they all land near
@@ -498,6 +543,15 @@ const (
 	obsYawScale      = 180
 	obsPitchScale    = 90
 	obsVitalScale    = 20 // health, food level and saturation all top out at 20
+	// wardenMaxAnger is WardenEntity's own MAX_ANGER (docs/plans/
+	// 27-stealth-avoidance-task-kind.md Phase B2, local to mc-rsi-trainer
+	// and untracked) - normalizes avoidWardenAngerNorm to [0, 1].
+	wardenMaxAnger = 150
+	// wardenHeardAgeCapSeconds caps/normalizes avoidHeardWardenAge - a
+	// heard-sound "fix" older than this is treated the same as any older
+	// one, matching the plan's own "goes stale" framing without needing
+	// an unbounded scale.
+	wardenHeardAgeCapSeconds = 30
 )
 
 // buildObservation constructs the fixed-length feature vector described
@@ -509,7 +563,7 @@ const (
 // 14-16). yaw/pitch are float64 to match models.Position.GetPosition's
 // return type; every feature in Values is float32 regardless
 // (rl.Observation's contract).
-func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool, avoidX, avoidY, avoidZ float64, avoidVisible, avoidActive bool) rl.Observation {
+func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool, avoidX, avoidY, avoidZ float64, avoidVisible, avoidActive bool, wardenAnger int32, wardenRoaring, wardenApplicable bool, heardWardenX, heardWardenY, heardWardenZ, heardWardenAgeSeconds float64, heardWardenKnown bool) rl.Observation {
 	known := float32(0)
 	if healthKnown {
 		known = 1
@@ -554,6 +608,29 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 	avoidDx, avoidDy, avoidDz, avoidVisibleFlag := float32(0), float32(0), float32(0), float32(0)
 	if avoidVisible {
 		avoidDx, avoidDy, avoidDz, avoidVisibleFlag = float32(avoidX-x), float32(avoidY-y), float32(avoidZ-z), 1
+	}
+	// wardenAngerNorm/wardenRoaringFlag: Warden-specific (docs/plans/
+	// 27-stealth-avoidance-task-kind.md Phase B2, local to mc-rsi-trainer
+	// and untracked) - zero unless the caller has already confirmed the
+	// currently-visible avoid target is a Warden (wardenApplicable),
+	// since anger/pose only mean something for that one entity type.
+	wardenAngerNorm, wardenRoaringFlag := float32(0), float32(0)
+	if wardenApplicable {
+		wardenAngerNorm = float32(wardenAnger) / wardenMaxAnger
+		wardenRoaringFlag = boolToFloat32(wardenRoaring)
+	}
+	// heardWardenDx/Dy/Dz/Age/KnownFlag: a one-time directional "fix" from
+	// a recognized Warden roar/sonic-boom/attack-impact sound, computed
+	// fresh from the bot's current x/y/z each call so it tracks the bot's
+	// own movement even though the remembered Warden position itself goes
+	// stale - deliberately never merged with avoidDx/Dy/Dz above (see
+	// agent.GetLastHeardWardenSound's doc comment). Not gated on
+	// avoidVisible/wardenApplicable - hearing doesn't require seeing.
+	heardWardenDx, heardWardenDy, heardWardenDz, heardWardenAge, heardWardenKnownFlag := float32(0), float32(0), float32(0), float32(0), float32(0)
+	if heardWardenKnown {
+		heardWardenDx, heardWardenDy, heardWardenDz = float32(heardWardenX-x), float32(heardWardenY-y), float32(heardWardenZ-z)
+		heardWardenAge = float32(math.Min(heardWardenAgeSeconds, wardenHeardAgeCapSeconds))
+		heardWardenKnownFlag = 1
 	}
 	creeperDx, creeperDy, creeperDz, creeperVisibleFlag := float32(0), float32(0), float32(0), float32(0)
 	if creeperVisible {
@@ -688,6 +765,13 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 				avoidDz / obsDistanceScale,
 				avoidVisibleFlag,
 				boolToFloat32(avoidActive),
+				wardenAngerNorm,
+				wardenRoaringFlag,
+				heardWardenDx / obsDistanceScale,
+				heardWardenDy / obsDistanceScale,
+				heardWardenDz / obsDistanceScale,
+				heardWardenAge / wardenHeardAgeCapSeconds,
+				heardWardenKnownFlag,
 			},
 		}
 	}
@@ -795,6 +879,13 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 			avoidDz,
 			avoidVisibleFlag,
 			boolToFloat32(avoidActive),
+			wardenAngerNorm,
+			wardenRoaringFlag,
+			heardWardenDx,
+			heardWardenDy,
+			heardWardenDz,
+			heardWardenAge,
+			heardWardenKnownFlag,
 		},
 	}
 }

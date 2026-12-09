@@ -288,12 +288,30 @@ type fakeAgent struct {
 	// avoidDangerDistanceNow's VisibilityGated:false fallback even while
 	// avoidVisible is false, which a real LOS-gated
 	// FindNearestVisibleEntityOfType result alone could never model.
-	avoidTargetType         string
-	avoidX, avoidY, avoidZ  float64
-	avoidEntityID           int32
-	avoidVisible            bool
-	avoidRawVisible         bool
-	avoidTypeID             int32
+	avoidTargetType        string
+	avoidX, avoidY, avoidZ float64
+	avoidEntityID          int32
+	avoidVisible           bool
+	avoidRawVisible        bool
+	avoidTypeID            int32
+
+	// Phase B2 simulation (same plan doc, local/untracked): a simulated
+	// Warden's anger/pose for whichever entity ID wardenEntityID names -
+	// only one Warden is ever simulated at a time in these tests, so this
+	// doesn't need combatHealth/spearHealth's own per-entity-ID keying -
+	// and a simulated heard-sound "fix" at a fixed world position,
+	// deliberately NOT keyed by entity ID at all, mirroring
+	// agent.GetLastHeardWardenSound's own one-time-world-position shape.
+	wardenEntityID   int32
+	wardenAnger      int32
+	wardenAngerKnown bool
+	wardenPoseName   string
+	wardenPoseKnown  bool
+	heardWardenX     float64
+	heardWardenY     float64
+	heardWardenZ     float64
+	heardWardenAge   float64
+	heardWardenKnown bool
 
 	// Standalone Place simulation (docs/plans/RL_ACTION_SPACE_EXPANSION_III.md
 	// item 2): a single target item, placeTargetName, with held count
@@ -648,6 +666,38 @@ func (f *fakeAgent) setAvoidRawOnlyTarget(entityType string, typeID int32, x, y,
 	f.avoidX, f.avoidY, f.avoidZ = x, y, z
 	f.avoidRawVisible = true
 	f.avoidVisible = false
+	f.mu.Unlock()
+}
+
+// setWardenAnger simulates the Warden identified by entityID currently
+// reporting the given CLIENT_ANGER_LEVEL — Phase B2 (docs/plans/
+// 27-stealth-avoidance-task-kind.md, local to mc-rsi-trainer and
+// untracked).
+func (f *fakeAgent) setWardenAnger(entityID int32, anger int32) {
+	f.mu.Lock()
+	f.wardenEntityID = entityID
+	f.wardenAnger = anger
+	f.wardenAngerKnown = true
+	f.mu.Unlock()
+}
+
+// setWardenPose simulates the Warden identified by entityID currently
+// having the given Pose name (e.g. "roaring").
+func (f *fakeAgent) setWardenPose(entityID int32, poseName string) {
+	f.mu.Lock()
+	f.wardenEntityID = entityID
+	f.wardenPoseName = poseName
+	f.wardenPoseKnown = true
+	f.mu.Unlock()
+}
+
+// setHeardWardenSound simulates a just-recognized Warden roar/sonic-boom/
+// attack-impact sound at (x, y, z), secondsAgo seconds ago.
+func (f *fakeAgent) setHeardWardenSound(x, y, z, secondsAgo float64) {
+	f.mu.Lock()
+	f.heardWardenX, f.heardWardenY, f.heardWardenZ = x, y, z
+	f.heardWardenAge = secondsAgo
+	f.heardWardenKnown = true
 	f.mu.Unlock()
 }
 
@@ -1024,6 +1074,42 @@ func (f *fakeAgent) FindNearestEntityByType(entityType int32, x, y, z float64, _
 		return f.avoidEntityID, math.Sqrt(dx*dx + dy*dy + dz*dz), true
 	}
 	return 0, 0, false
+}
+
+// GetWardenAnger reports the simulated Warden's anger when entityID
+// matches wardenEntityID — known=false otherwise, matching
+// agent.GetWardenAnger's own contract.
+func (f *fakeAgent) GetWardenAnger(entityID int32) (anger int32, known bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.wardenAngerKnown && entityID == f.wardenEntityID {
+		return f.wardenAnger, true
+	}
+	return 0, false
+}
+
+// GetEntityPoseName reports the simulated Warden's pose when entityID
+// matches wardenEntityID — known=false otherwise, matching
+// agent.GetEntityPoseName's own contract.
+func (f *fakeAgent) GetEntityPoseName(entityID int32) (poseName string, known bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.wardenPoseKnown && entityID == f.wardenEntityID {
+		return f.wardenPoseName, true
+	}
+	return "", false
+}
+
+// GetLastHeardWardenSound reports the simulated heard-sound "fix" —
+// known=false if none was ever set, matching
+// agent.GetLastHeardWardenSound's own contract.
+func (f *fakeAgent) GetLastHeardWardenSound() (x, y, z, secondsAgo float64, known bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.heardWardenKnown {
+		return 0, 0, 0, 0, false
+	}
+	return f.heardWardenX, f.heardWardenY, f.heardWardenZ, f.heardWardenAge, true
 }
 
 // GetEntityHealth reports the simulated combat target's health when

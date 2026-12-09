@@ -28,21 +28,7 @@ type avoidDangerProfile struct {
 // defaultAvoidProfile is used for any AvoidTargetMobType with no explicit
 // avoidProfiles entry, so a curriculum run can never accidentally train
 // against a mob with no danger model at all - a moderate radius, cover
-// assumed to help, per plan 27's own resolved design. Also what a Warden
-// resolves to today: vibration-detection (gap 3/Phase B2, deferred) needs
-// WardenEntity.ANGER's own wire metadata-key index, not yet derived.
-// Likely NOT blocked on a live RCON capture, on reflection — this
-// project's own established methodology for exactly this kind of
-// per-entity-type key (see models/metadata_keys.go's
-// EntityMetadataKeyHorseFlags/HappyGhastStayingStill/
-// FireworkShooterEntityID) is counting DataTracker/SynchedEntityData
-// registration calls up the class hierarchy in decompiled source, which
-// WardenEntity.ANGER is presumably just as derivable by - simply not yet
-// done, and still expected to need re-deriving per MC protocol version
-// the same way those other keys were each re-verified across several
-// versions rather than assumed constant. See docs/plans/27's own
-// "Vibration-detected mobs (Warden) are explicitly out of this table for
-// now" line.
+// assumed to help, per plan 27's own resolved design.
 var defaultAvoidProfile = avoidDangerProfile{SafeRadius: 12, VisibilityGated: true}
 
 // avoidProfiles holds starting values only, not tuned - the same
@@ -56,8 +42,13 @@ var avoidProfiles = map[string]avoidDangerProfile{
 	"pillager":   {SafeRadius: 10, VisibilityGated: true}, // ranged, wider than melee
 	"evoker":     {SafeRadius: 14, VisibilityGated: true}, // fang-cast range exceeds melee; plan 27's own stated simplification (uniform radius, not true line geometry)
 	"vex":        {SafeRadius: 8, VisibilityGated: false}, // clips through walls
-	// "warden" deliberately absent - see defaultAvoidProfile's own doc
-	// comment.
+	// warden: 16-block vibration-listener range (VibrationCallback.RANGE,
+	// plan 27's gap-3 resolution), wall-indifferent like the Vex entry
+	// above but for an unrelated reason (vibration, not wall-clipping).
+	// Phase B2 - EntityMetadataKeyWardenAnger (models/metadata_keys.go) is
+	// live-confirmed, so this entry is no longer blocked the way the prior
+	// comment here described.
+	"warden": {SafeRadius: 16, VisibilityGated: false},
 }
 
 // avoidProfileFor normalizes mobType the same way combat.Classify
@@ -72,4 +63,15 @@ func avoidProfileFor(mobType string) avoidDangerProfile {
 		return p
 	}
 	return defaultAvoidProfile
+}
+
+// isWardenMobType reports whether mobType (in whatever casing/prefix form
+// Config.AvoidTargetMobType holds) normalizes to the Warden - gates the
+// Warden-specific anger/pose observation reads (environment.go) the same
+// way avoidProfileFor's own lookup is keyed, reusing its exact
+// normalization rather than a third copy of it.
+func isWardenMobType(mobType string) bool {
+	name := strings.ToLower(strings.TrimSpace(mobType))
+	name = strings.TrimPrefix(name, "minecraft:")
+	return name == "warden"
 }
