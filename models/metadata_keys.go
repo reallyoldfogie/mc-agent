@@ -107,6 +107,47 @@ const (
 	// "minecraft:firework_rocket" before reading this, the same way
 	// HorseFlags/HappyGhastStayingStill are gated.
 	EntityMetadataKeyFireworkShooterEntityID EntityMetadataKeyType = 9
+
+	// EntityMetadataKeyWardenAnger is WardenEntity's own CLIENT_ANGER_LEVEL
+	// tracked int field (docs/plans/27-stealth-avoidance-task-kind.md Phase
+	// B2, local to mc-rsi-trainer and untracked) — the client-visible,
+	// 0-150 anger value that drives the Warden's tendril-pulse animation
+	// and is also what the vanilla server itself uses to decide whether a
+	// Warden attacks (see that plan's gap 3 resolution).
+	//
+	// Derived by counting DataTracker/SynchedEntityData registrations up
+	// Warden's class hierarchy in azalea's generated entity-metadata
+	// source (azalea-entity's metadata.rs, https://azalea.rs/src/azalea_entity/metadata.rs.html,
+	// read 2026-12-08 - at the time tracking the newest MC version azalea
+	// supports, mc26.1), the same method this file's own
+	// HorseFlags/HappyGhastStayingStill/FireworkShooterEntityID entries
+	// above used against decompiled source directly:
+	//
+	//   AbstractEntity (0-7, 8 fields) -> AbstractLiving (8-14, 7 fields) ->
+	//   AbstractInsentient/Mob (15, 1 field: NoAi/LeftHanded/Aggressive
+	//   bitfield) -> AbstractCreature (0 own fields, delegates 0..=15) ->
+	//   AbstractMonster (0 own fields, delegates 0..=15) -> Warden (own
+	//   field: ClientAngerLevel, index 16).
+	//
+	// This 16-field common-ancestor base (Entity 8 + Living 7 + Mob 1) is
+	// the SAME base HorseFlags' own doc comment counts ("8 on Entity, 7
+	// on LivingEntity, 1 on MobEntity") before its own branch adds 1 more
+	// (PassiveEntity) to reach 17 — and FireworkShooterEntityID's own
+	// cross-version verification (1.21.1, 1.21.11, 26.1 all agreeing) is
+	// independent evidence that nothing upstream of these branches shifted
+	// across that whole span. Converging with those two already-verified
+	// data points makes 16 a confident derivation, not a guess — but
+	// unlike those two, this specific value has NOT yet been independently
+	// confirmed by counting the actual decompiled 1.21.x source (only
+	// azalea's generated mc26.1-era source), nor by a live RCON capture
+	// cross-checked against `data get entity <warden-selector> anger`'s
+	// own NBT-reported value (docs/plans/27's own suggested cross-check).
+	// Treat as provisional until one of those confirms it — per the user's
+	// own standing correction, do NOT assume this index holds unchanged
+	// for every MC protocol version this project targets without that
+	// check; see testing/warden_metadata_test.go for the live
+	// confirmation attempt.
+	EntityMetadataKeyWardenAnger EntityMetadataKeyType = 16
 )
 
 // HorseFlagMask is a bit within the AbstractHorseEntity flags byte

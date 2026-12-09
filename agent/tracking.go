@@ -97,6 +97,23 @@ type trackedEntity struct {
 	IsBaby    bool
 	HasIsBaby bool
 
+	// WardenAnger mirrors WardenEntity's own CLIENT_ANGER_LEVEL tracked int
+	// (metadata key 16, see models.EntityMetadataKeyWardenAnger — a
+	// different entity-hierarchy branch than IsBaby's own key 16, same
+	// numeric-collision pattern as EntityMetadataKeyFireworkShooterEntityID/
+	// EntityMetadataKeyHealth; only meaningful when gated on entity type ==
+	// "minecraft:warden", same as IsBaby/HappyGhastStayingStill's own
+	// gating). 0-150, the client-visible value that drives the Warden's
+	// tendril-pulse animation and that the vanilla server itself uses to
+	// decide whether it attacks (docs/plans/27-stealth-avoidance-task-kind.md
+	// Phase B2, local to mc-rsi-trainer and untracked). Metadata key 16 is
+	// a derived value, not yet independently confirmed against decompiled
+	// 1.21.x source or a live capture — see that constant's own doc
+	// comment. HasWardenAnger stays false until the server's first update
+	// for this field arrives.
+	WardenAnger    int32
+	HasWardenAnger bool
+
 	// FireworkShooterEntityID mirrors FireworkRocketEntity's SHOOTER_ENTITY_ID
 	// tracked field (metadata key 9, see
 	// models.EntityMetadataKeyFireworkShooterEntityID) — only populated for

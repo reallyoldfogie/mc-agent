@@ -1494,19 +1494,43 @@ func (a *agent) onSetEntityMetadata(p pk.Packet) error {
 					e.BoatPaddleRight = paddleVal
 				}
 			case int(models.EntityMetadataKeyPassiveChild):
-				// Key 16 is CHILD on every PassiveEntity-chain mount, but is
-				// only captured for happy ghasts right now (needed for the
-				// standable-surface isBaby() gate) — gate the same way
-				// STAYING_STILL is, so this doesn't misread key 16 on a
-				// different entity type where it means something else, or
-				// hasn't even been derived for.
-				if !a.IsMountedEntityHappyGhast(e.EntityType) {
-					continue
-				}
-				if babyVal, ok := entry.Value.(bool); ok {
-					e.IsBaby = babyVal
-					e.HasIsBaby = true
-					a.logf("[onSetEntityMetadata] Entity %d happy ghast is_baby=%v", entityID, babyVal)
+				// Key 16 means different things on different entity-type
+				// branches (same numeric-collision pattern as
+				// EntityMetadataKeyFireworkShooterEntityID/
+				// EntityMetadataKeyHealth, both 9), so both of its known
+				// meanings share this one case, gated on entity type:
+				// CHILD on every PassiveEntity-chain mount (only captured
+				// for happy ghasts right now, needed for the
+				// standable-surface isBaby() gate), or Warden's own
+				// CLIENT_ANGER_LEVEL (models.EntityMetadataKeyWardenAnger,
+				// same constant value 16 — a different hierarchy branch
+				// entirely; see that constant's own doc comment, Phase B2
+				// of docs/plans/27-stealth-avoidance-task-kind.md, local
+				// to mc-rsi-trainer and untracked). Neither branch matching
+				// means this entity type registers something else (or
+				// nothing derived yet) at this index — left unread, same
+				// as every other gated case here.
+				switch {
+				case a.IsMountedEntityHappyGhast(e.EntityType):
+					if babyVal, ok := entry.Value.(bool); ok {
+						e.IsBaby = babyVal
+						e.HasIsBaby = true
+						a.logf("[onSetEntityMetadata] Entity %d happy ghast is_baby=%v", entityID, babyVal)
+					}
+				case a.isWardenEntityType(e.EntityType):
+					// HandlerInteger entries decode to *pk.VarInt, not a
+					// bare int32 - see models.BasicMetadataProcessor's own
+					// HandlerInteger case (models/metadata_handler.go) for
+					// the authoritative pattern; a direct .(int32)
+					// assertion here never matches (confirmed live: a real
+					// combat-provoked Warden reached NBT anger=149 while
+					// this case's old .(int32) form left HasWardenAnger
+					// false the entire time).
+					if angerVal, ok := entry.Value.(*pk.VarInt); ok && angerVal != nil {
+						e.WardenAnger = int32(*angerVal)
+						e.HasWardenAnger = true
+						a.logf("[onSetEntityMetadata] Entity %d warden anger=%d", entityID, e.WardenAnger)
+					}
 				}
 			case int(models.EntityMetadataKeyHappyGhastStayingStill):
 				// Key 18 is only HappyGhastEntity's STAYING_STILL flag on

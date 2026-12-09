@@ -479,6 +479,32 @@ func (a *agent) IsMountedEntityHappyGhastStayingStill(entityID int32) (stayingSt
 	return entity.HappyGhastStayingStill, entity.HasHappyGhastStayingStill
 }
 
+// isWardenEntityType reports whether entityTypeID is minecraft:warden, the
+// same entityTypeLocalName-based pattern IsMountedEntityHappyGhast uses —
+// gates models.EntityMetadataKeyWardenAnger's key-16 reading so it's never
+// misread against a different entity type registering something else at
+// that index (docs/plans/27-stealth-avoidance-task-kind.md Phase B2, local
+// to mc-rsi-trainer and untracked).
+func (a *agent) isWardenEntityType(entityTypeID int32) bool {
+	localName, ok := a.entityTypeLocalName(entityTypeID)
+	return ok && localName == "warden"
+}
+
+// GetWardenAnger reports a tracked Warden's last-known CLIENT_ANGER_LEVEL
+// (metadata key 16, 0-150) — see models.EntityMetadataKeyWardenAnger's own
+// doc comment on why this value is provisional. Mirrors
+// IsMountedEntityHappyGhastStayingStill's own shape exactly.
+func (a *agent) GetWardenAnger(entityID int32) (anger int32, known bool) {
+	a.entitiesMu.RLock()
+	defer a.entitiesMu.RUnlock()
+
+	entity, exists := a.entities[entityID]
+	if !exists {
+		return 0, false
+	}
+	return entity.WardenAnger, entity.HasWardenAnger
+}
+
 // IsMountedEntityHarnessed reports whether the given happy ghast has a
 // harness equipped in the body slot. Slot occupancy alone isn't sufficient
 // evidence (see the interface doc comment), so this also resolves the
