@@ -1,6 +1,7 @@
 package rlenv
 
 import (
+	"math"
 	"testing"
 
 	"github.com/reallyoldfogie/cRL-go/pkg/rl"
@@ -120,6 +121,39 @@ func TestComputeRewardDeathIgnoresRespawnTeleportDistance(t *testing.T) {
 	want := -timePenalty - damagePenaltyScale*1 + deathPenalty
 	if reward != want {
 		t.Fatalf("reward = %v, want %v (distance change on the death step must be ignored)", reward, want)
+	}
+}
+
+func TestAvoidPhiAtZeroDistanceIsZero(t *testing.T) {
+	if got := avoidPhi(0, 12); got != 0 {
+		t.Fatalf("avoidPhi(0, 12) = %v, want 0 (right on top of the threat)", got)
+	}
+}
+
+func TestAvoidPhiAtOrBeyondSafeRadiusSaturatesAtOne(t *testing.T) {
+	if got := avoidPhi(12, 12); got != 1 {
+		t.Fatalf("avoidPhi(12, 12) = %v, want 1 (exactly at safeRadius)", got)
+	}
+	if got := avoidPhi(1000, 12); got != 1 {
+		t.Fatalf("avoidPhi(1000, 12) = %v, want 1 (saturates, no reward gradient past safe)", got)
+	}
+	if got := avoidPhi(math.Inf(1), 12); got != 1 {
+		t.Fatalf("avoidPhi(+Inf, 12) = %v, want 1 (avoidDangerDistanceNow's own not-dangerous sentinel)", got)
+	}
+}
+
+func TestAvoidPhiIsLinearBetweenZeroAndSafeRadius(t *testing.T) {
+	if got := avoidPhi(6, 12); got != 0.5 {
+		t.Fatalf("avoidPhi(6, 12) = %v, want 0.5 (halfway to safe)", got)
+	}
+}
+
+func TestAvoidPhiDegenerateSafeRadiusReturnsOne(t *testing.T) {
+	if got := avoidPhi(5, 0); got != 1 {
+		t.Fatalf("avoidPhi(5, 0) = %v, want 1 (safeRadius<=0 degenerate case)", got)
+	}
+	if got := avoidPhi(5, -3); got != 1 {
+		t.Fatalf("avoidPhi(5, -3) = %v, want 1 (negative safeRadius is the same degenerate case)", got)
 	}
 }
 

@@ -445,6 +445,29 @@ type Environment struct {
 	combatX, combatY, combatZ float64
 	combatVisible             bool
 
+	// avoidEntityID/avoidX/Y/Z/avoidVisible cache the last-resolved
+	// nearest visible Config.AvoidTargetMobType instance (see
+	// refreshAvoidTarget) — the avoid-task analogue of combatEntityID/
+	// combatX/Y/Z/combatVisible, same caching shape and same LOS-gated
+	// (FindNearestVisibleEntityOfType) semantics. This stays LOS-gated
+	// regardless of the mob's own avoidProfiles.VisibilityGated setting -
+	// it feeds only the observation vector (see observation.go's
+	// avoidDx/Dy/Dz/avoidVisible), never Φ/failure directly, which read
+	// avoidDangerDistanceNow instead (a separate, profile-aware distance
+	// computed on demand, not cached here, since nothing needs it across
+	// ticks the way prevAvoidPhi does).
+	avoidEntityID          int32
+	avoidX, avoidY, avoidZ float64
+	avoidVisible           bool
+	// prevAvoidPhi is the avoid task's own Φ (avoidPhi in reward.go) as of
+	// the end of the previous Step/Reset - the potential-based shaping
+	// term's own "previous" half, the avoid-task analogue of prevHealth.
+	// Unlike prevHealth, there's no companion "known" flag: Φ is always
+	// computable (it defaults to 1 - "safe" - whenever no avoid task is
+	// posed or the mob is out of range), never genuinely unknown the way
+	// health can be before the first health packet arrives.
+	prevAvoidPhi float32
+
 	// creeperEntityID/creeperX/Y/Z/creeperVisible cache the last-resolved
 	// nearest visible creeper instance (see refreshCreeperTarget) — the
 	// creeper-gunpowder-task analogue of combatEntityID/combatX/Y/Z/
@@ -776,6 +799,8 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 		e.cfg.CombatRadius = override.CombatRadius
 		e.cfg.CombatIncludePlayers = override.CombatIncludePlayers
 		e.cfg.CombatIncludeNeutral = override.CombatIncludeNeutral
+		e.cfg.AvoidTargetMobType = override.AvoidTargetMobType
+		e.cfg.AvoidRadius = override.AvoidRadius
 		e.cfg.CreeperGunpowderActive = override.CreeperGunpowderActive
 		e.cfg.CreeperGunpowderRadius = override.CreeperGunpowderRadius
 		e.cfg.SpearChargeTargetMobType = override.SpearChargeTargetMobType
@@ -961,6 +986,10 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	if err := e.refreshCombatTarget(ctx); err != nil {
 		return rl.Observation{}, err
 	}
+	if err := e.refreshAvoidTarget(ctx); err != nil {
+		return rl.Observation{}, err
+	}
+	e.prevAvoidPhi = avoidPhi(e.avoidDangerDistanceNow(x, y, z), avoidProfileFor(e.cfg.AvoidTargetMobType).SafeRadius)
 	if err := e.refreshCreeperTarget(ctx); err != nil {
 		return rl.Observation{}, err
 	}
@@ -988,7 +1017,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	obsMineX, obsMineY, obsMineZ, obsMineVisible := e.observationMineTarget()
 	unknownDx, unknownDy, unknownDz, unknownValid := e.observationUnknownDirection(x, y, z)
 	obsCombatHealth, _ := e.combatTargetHealthNow()
-	obs := buildObservation(x, y, z, yaw, pitch, resetGoalX, resetGoalY, resetGoalZ, health, food, saturation, healthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, e.goToTargetActive(), e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking())
+	obs := buildObservation(x, y, z, yaw, pitch, resetGoalX, resetGoalY, resetGoalZ, health, food, saturation, healthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, e.goToTargetActive(), e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "")
 	// Seed Config.StuckTimeout's baseline with this episode's starting
 	// observation, not nil — a bot that's already idle from the very first
 	// Step (nothing moved it since Reset) should count toward the timeout
@@ -1318,6 +1347,78 @@ func (e *Environment) refreshCombatTarget(ctx context.Context) error {
 	}
 	e.combatEntityID, e.combatX, e.combatY, e.combatZ, e.combatVisible = id, x, y, z, found
 	return nil
+}
+
+// refreshAvoidTarget re-resolves the nearest currently-visible instance of
+// Config.AvoidTargetMobType and stores it (with its entity ID) into
+// e.avoidEntityID/avoidX/Y/Z/avoidVisible — the avoid-task analogue of
+// refreshCombatTarget, same caching shape and same LOS-gated semantics.
+// Deliberately does no bot-relative distance math itself (unlike a naive
+// reading of combat's own shape might suggest) — that happens separately,
+// in avoidDangerDistanceNow, where the bot's own current position is
+// already in scope at both call sites, and where the per-mob
+// avoidProfiles.VisibilityGated setting decides whether this LOS-gated
+// result is even the right distance to use at all (see that function's
+// own doc comment). Leaves e.avoidVisible=false without error if
+// Config.AvoidTargetMobType is unset or nothing matching is currently
+// visible; only a genuine FindNearestVisibleEntityOfType error is
+// returned.
+func (e *Environment) refreshAvoidTarget(ctx context.Context) error {
+	if e.cfg.AvoidTargetMobType == "" {
+		e.avoidEntityID, e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible = 0, 0, 0, 0, false
+		return nil
+	}
+	radius := e.cfg.AvoidRadius
+	if radius <= 0 {
+		radius = DefaultConfig().AvoidRadius
+	}
+	id, x, y, z, found, err := e.agent.FindNearestVisibleEntityOfType(ctx, e.cfg.AvoidTargetMobType, radius)
+	if err != nil {
+		return fmt.Errorf("rlenv: resolving avoid target: %w", err)
+	}
+	e.avoidEntityID, e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible = id, x, y, z, found
+	return nil
+}
+
+// avoidDangerDistanceNow returns the distance that should count toward the
+// avoid task's own Φ/failure check (see reward.go's avoidPhi and this
+// package's Step) for the currently-cached avoid target — distinct from,
+// and deliberately never merged with, avoidX/Y/Z/avoidVisible, which stay
+// LOS-gated regardless of the mob's own avoidProfiles entry, since those
+// feed only the observation vector (observation.go's avoidDx/Dy/Dz/
+// avoidVisible). A real player can't perceive an unseen mob's exact
+// position just because that mob's own attack happens to ignore walls —
+// the same reasoning docs/plans/27-stealth-avoidance-task-kind.md's own
+// gap-3 correction already established for a Warden's ANGER/Pose through a
+// wall applies here too, to position itself, not just to Phase B2's
+// Warden-specific fields. x, y, z is the bot's own current position —
+// whatever local the call site already has in scope (Step's own x, y, z,
+// read before buildObservation; Reset's own position read).
+func (e *Environment) avoidDangerDistanceNow(x, y, z float64) float64 {
+	if e.cfg.AvoidTargetMobType == "" {
+		return math.Inf(1)
+	}
+	if e.avoidVisible {
+		dx, dy, dz := e.avoidX-x, e.avoidY-y, e.avoidZ-z
+		return math.Sqrt(dx*dx + dy*dy + dz*dz)
+	}
+	profile := avoidProfileFor(e.cfg.AvoidTargetMobType)
+	if profile.VisibilityGated {
+		// Not visible, and cover counts for this mob type: not dangerous.
+		return math.Inf(1)
+	}
+	// Not visible, but walls don't help against this mob type (Vex-style):
+	// fall back to a raw, non-LOS lookup via the same two already-
+	// interface-exposed calls agent.SeedEntity chains internally
+	// (GetEntityTypeID then FindNearestEntityByType).
+	typeID, ok := e.agent.GetEntityTypeID(e.cfg.AvoidTargetMobType)
+	if !ok {
+		return math.Inf(1)
+	}
+	if _, dist, found := e.agent.FindNearestEntityByType(typeID, x, y, z, false); found {
+		return dist
+	}
+	return math.Inf(1)
 }
 
 // refreshCreeperTarget re-resolves the nearest currently-visible creeper
@@ -3419,6 +3520,13 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	}
 	e.prevDistance = newDistance
 	e.prevGoToTargetX, e.prevGoToTargetY, e.prevGoToTargetZ = goalX, goalY, goalZ
+	// avoidPrevHealth/avoidPrevHealthKnown capture this step's "before"
+	// health values for the avoid task's own failure check (below, after
+	// the refresh-target block, since that check also needs this tick's
+	// freshly-refreshed avoidX/Y/Z/avoidVisible) - e.prevHealth/
+	// e.prevHealthKnown themselves get overwritten to this step's "after"
+	// values on the very next line, so they're no longer usable there.
+	avoidPrevHealth, avoidPrevHealthKnown := e.prevHealth, e.prevHealthKnown
 	e.prevHealth, e.prevHealthKnown = newHealth, newHealthKnown
 
 	// Refresh the cached mine target for the observation returned to the
@@ -3499,6 +3607,38 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	if err := e.refreshCombatTarget(ctx); err != nil {
 		return rl.StepResult{}, err
 	}
+	if err := e.refreshAvoidTarget(ctx); err != nil {
+		return rl.StepResult{}, err
+	}
+	// Avoid task Φ-shaping + failure check (docs/plans/
+	// 27-stealth-avoidance-task-kind.md gap 1) - deliberately placed here,
+	// after refreshAvoidTarget just ran for this tick, not up in the
+	// combatKilledThisStep-style sequence above: that sequence runs before
+	// this refresh, so avoidDangerDistanceNow would still read last tick's
+	// cached avoidX/Y/Z/avoidVisible there. reward/done/doneReason are
+	// still plain mutable locals at this point, same as up there. Running
+	// after the "goto" doneReason check above means a same-tick race (bot
+	// arrives at the goal exactly when also taking the disqualifying hit)
+	// resolves as avoid_failure, not goto - this block's unconditional
+	// overwrite runs last, so it wins without needing extra ordering logic.
+	if e.cfg.AvoidTargetMobType != "" {
+		avoidDistance := e.avoidDangerDistanceNow(x, y, z)
+		avoidPhiNow := avoidPhi(avoidDistance, avoidProfileFor(e.cfg.AvoidTargetMobType).SafeRadius)
+		reward += avoidPhiNow - e.prevAvoidPhi
+		e.prevAvoidPhi = avoidPhiNow
+		// avoidFailureThisStep is approximated via health-delta cross-
+		// referenced with proximity, not literal attacker-ID attribution -
+		// rlenv has no damage-source plumbing at all today (combat's own
+		// kill check only reads the target's health, never who damaged
+		// the bot). avoidPrevHealth/avoidPrevHealthKnown were captured
+		// just above, before e.prevHealth itself got overwritten to this
+		// step's "after" value.
+		if avoidPrevHealthKnown && newHealthKnown && newHealth < avoidPrevHealth && !math.IsInf(avoidDistance, 1) {
+			reward += avoidFailurePenalty
+			done = true
+			doneReason = "avoid_failure"
+		}
+	}
 	if err := e.refreshCreeperTarget(ctx); err != nil {
 		return rl.StepResult{}, err
 	}
@@ -3562,7 +3702,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	obsMineX, obsMineY, obsMineZ, obsMineVisible := e.observationMineTarget()
 	unknownDx, unknownDy, unknownDz, unknownValid := e.observationUnknownDirection(x, y, z)
 	obsCombatHealth, _ := e.combatTargetHealthNow()
-	obs := buildObservation(x, y, z, yaw, pitch, goalX, goalY, goalZ, newHealth, food, saturation, newHealthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, gotoActive, e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking())
+	obs := buildObservation(x, y, z, yaw, pitch, goalX, goalY, goalZ, newHealth, food, saturation, newHealthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, gotoActive, e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "")
 
 	// Config.StuckTimeout: force the episode done once too many consecutive
 	// Steps have reproduced the exact same observation — see its doc

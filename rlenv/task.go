@@ -421,6 +421,27 @@ type Config struct {
 	// episode that already configures Config.CombatTargetMobType.
 	CombatIncludeNeutral bool
 
+	// AvoidTargetMobType names the hostile mob type an avoid episode
+	// tracks (docs/plans/27-stealth-avoidance-task-kind.md, local to
+	// mc-rsi-trainer and untracked) - the kind's own mirror of
+	// CombatTargetMobType, but singular and unaccompanied by include-
+	// players/include-neutral flags: avoid targets one explicit mob type
+	// per episode, not a ranked category of nearby entities the way
+	// combat's own target selection works. Empty (the default) means no
+	// avoid task. Danger geometry (safe radius, whether cover helps) is
+	// looked up per mob type from avoidProfiles (avoid_profiles.go), not
+	// configured here - an intrinsic property of the mob type, not
+	// something a curriculum run should have to specify per episode.
+	AvoidTargetMobType string
+
+	// AvoidRadius bounds FindNearestVisibleEntityOfType's search when
+	// locating the nearest visible AvoidTargetMobType instance (also the
+	// radius SeedAvoidMob checks before summoning one). <= 0 defers to
+	// DefaultConfig's own default. Separate from avoidProfiles'
+	// per-mob-type SafeRadius: this is how far the environment looks for
+	// the mob at all, not the distance Φ/failure treat as safe.
+	AvoidRadius float64
+
 	// CreeperGunpowderActive, if true, enables
 	// ActionKillCreeperForGunpowder — a complete, already-built encounter
 	// (agent.KillCreeperForGunpowder) that fights the nearest creeper with
@@ -985,6 +1006,11 @@ type TaskOverride struct {
 	// CombatIncludeNeutral is Config.CombatIncludeNeutral for this episode.
 	CombatIncludeNeutral bool
 
+	// AvoidTargetMobType is Config.AvoidTargetMobType for this episode.
+	AvoidTargetMobType string
+	// AvoidRadius is Config.AvoidRadius for this episode.
+	AvoidRadius float64
+
 	// CreeperGunpowderActive is Config.CreeperGunpowderActive for this
 	// episode.
 	CreeperGunpowderActive bool
@@ -1035,6 +1061,7 @@ func DefaultConfig() Config {
 		// Matches actions/commands.go's own runCombat default radius —
 		// same reasoning as MineSearchRadius above.
 		CombatRadius: 16,
+		AvoidRadius:  16,
 		// No existing chat-command default to mirror (see
 		// CreeperGunpowderRadius's own doc comment) — matches CombatRadius's
 		// own default, a reasonable search distance for a hostile mob.

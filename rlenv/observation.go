@@ -462,7 +462,32 @@ import "github.com/reallyoldfogie/cRL-go/pkg/rl"
 //	          state-mirroring role for their own toggle actions. See
 //	          docs/plans/27-stealth-avoidance-task-kind.md (local/
 //	          untracked), Phase A.
-const observationSize = 97
+//
+//	index 97: avoidDx — nearest visible instance of
+//	          Config.AvoidTargetMobType (resolved via
+//	          LiveAgent.FindNearestVisibleEntityOfType) minus current X
+//	          (blocks); 0 if not visible/not configured. Always LOS-gated
+//	          regardless of the mob's own avoidProfiles.VisibilityGated
+//	          setting — the policy only ever sees what it could actually
+//	          perceive, even for a mob type whose danger (reward's own
+//	          Φ/failure computation, Environment.avoidDangerDistanceNow)
+//	          ignores walls. See docs/plans/27-stealth-avoidance-task-kind.md
+//	          (local/untracked), Phase B.
+//	index 98: avoidDy — same, Y.
+//	index 99: avoidDz — same, Z.
+//	index 100: avoidVisible — 1.0 if Config.AvoidTargetMobType is set and a
+//	          visible instance was found this step, 0.0 otherwise. Mirrors
+//	          combatVisible's dual role (gates avoidDx/Dy/Dz) but unlike
+//	          combatVisible, gates no action's legality/mask — avoid has
+//	          no new per-step action of its own, see Context in that plan.
+//	index 101: goalAvoidActive — 1.0 if Config.AvoidTargetMobType is set,
+//	          0.0 otherwise. Same role as goalCombatActive above.
+//
+// Indices 97-101 are new relative to the 97-length observation every
+// currently-checkpointed policy was trained against — no exception from
+// this length's own rule, and additionally zero for every existing config
+// even after upgrading, since Config.AvoidTargetMobType defaults to empty.
+const observationSize = 102
 
 // NormalizedObservation's scales (Config.NormalizeObservation): every feature
 // divided by the largest magnitude it normally takes, so they all land near
@@ -484,7 +509,7 @@ const (
 // 14-16). yaw/pitch are float64 to match models.Position.GetPosition's
 // return type; every feature in Values is float32 regardless
 // (rl.Observation's contract).
-func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool) rl.Observation {
+func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool, avoidX, avoidY, avoidZ float64, avoidVisible, avoidActive bool) rl.Observation {
 	known := float32(0)
 	if healthKnown {
 		known = 1
@@ -525,6 +550,10 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 	combatDx, combatDy, combatDz, combatTargetHealth, combatVisibleFlag := float32(0), float32(0), float32(0), float32(0), float32(0)
 	if combatVisible {
 		combatDx, combatDy, combatDz, combatTargetHealth, combatVisibleFlag = float32(combatX-x), float32(combatY-y), float32(combatZ-z), combatHealth, 1
+	}
+	avoidDx, avoidDy, avoidDz, avoidVisibleFlag := float32(0), float32(0), float32(0), float32(0)
+	if avoidVisible {
+		avoidDx, avoidDy, avoidDz, avoidVisibleFlag = float32(avoidX-x), float32(avoidY-y), float32(avoidZ-z), 1
 	}
 	creeperDx, creeperDy, creeperDz, creeperVisibleFlag := float32(0), float32(0), float32(0), float32(0)
 	if creeperVisible {
@@ -654,6 +683,11 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 				boolToFloat32(pillarUpReady),
 				boolToFloat32(pillarUpActive),
 				boolToFloat32(isSneaking),
+				avoidDx / obsDistanceScale,
+				avoidDy / obsDistanceScale,
+				avoidDz / obsDistanceScale,
+				avoidVisibleFlag,
+				boolToFloat32(avoidActive),
 			},
 		}
 	}
@@ -756,6 +790,11 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 			boolToFloat32(pillarUpReady),
 			boolToFloat32(pillarUpActive),
 			boolToFloat32(isSneaking),
+			avoidDx,
+			avoidDy,
+			avoidDz,
+			avoidVisibleFlag,
+			boolToFloat32(avoidActive),
 		},
 	}
 }

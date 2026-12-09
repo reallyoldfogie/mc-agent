@@ -74,12 +74,14 @@ func TestObservationSizeAndActionSpace(t *testing.T) {
 	// docs/plans/PERSISTENT_WORLD_MEMORY_PLAN.md (local/untracked); 96 is
 	// isSneaking, added alongside ActionStartSneak/ActionStopSneak by
 	// docs/plans/27-stealth-avoidance-task-kind.md (local/untracked) Phase
-	// A — see observation.go's own doc comment on observationSize for the
-	// full layout. This exact value is also what makes cmd/rl-train's
-	// EnvironmentID ("mc-agent-rlenv:actions=%d:obs=%d") automatically
-	// reject an old checkpoint trained against a shorter observation.
-	if got := env.ObservationSize(); got != 97 {
-		t.Fatalf("ObservationSize() = %d, want 97", got)
+	// A; 97-101 are avoidDx/Dy/Dz/avoidVisible/goalAvoidActive, added by
+	// that same plan's Phase B — see observation.go's own doc comment on
+	// observationSize for the full layout. This exact value is also what
+	// makes cmd/rl-train's EnvironmentID ("mc-agent-rlenv:actions=%d:obs=%d")
+	// automatically reject an old checkpoint trained against a shorter
+	// observation.
+	if got := env.ObservationSize(); got != 102 {
+		t.Fatalf("ObservationSize() = %d, want 102", got)
 	}
 	if got := env.ActionSpace(); got != rlenv.NumActions {
 		t.Fatalf("ActionSpace() = %d, want %d", got, rlenv.NumActions)
@@ -94,8 +96,8 @@ func TestResetCapturesOriginAndPosesTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reset: %v", err)
 	}
-	if len(obs.Values) != 97 {
-		t.Fatalf("len(obs.Values) = %d, want 97 (see TestObservationSizeAndActionSpace's own comment)", len(obs.Values))
+	if len(obs.Values) != 102 {
+		t.Fatalf("len(obs.Values) = %d, want 102 (see TestObservationSizeAndActionSpace's own comment)", len(obs.Values))
 	}
 	if dx := obs.Values[0]; dx != 5 {
 		t.Fatalf("dx = %v, want 5 (target offset)", dx)
@@ -4240,5 +4242,227 @@ func TestCollectDropsIsOffByDefault(t *testing.T) {
 	}
 	if agent.collectDropsCalls != 0 {
 		t.Fatalf("collect calls = %d, want 0 without Config.CollectDrops", agent.collectDropsCalls)
+	}
+}
+
+// Avoid task tests (docs/plans/27-stealth-avoidance-task-kind.md, local to
+// mc-rsi-trainer and untracked, Phase B). Observation indices 97-101 are
+// avoidDx/Dy/Dz/avoidVisible/goalAvoidActive — see observation.go's own
+// doc comment on observationSize.
+
+func TestStepAvoidWithNoConfiguredTargetObservationIsZeroed(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setAvoidTarget("minecraft:vindicator", 9, 3, 0, 0) // present in the world, but Config never asks for it
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[100]; got != 0 {
+		t.Fatalf("avoidVisible = %v, want 0 (no task configured)", got)
+	}
+	if got := result.Observation.Values[101]; got != 0 {
+		t.Fatalf("goalAvoidActive = %v, want 0 (no task configured)", got)
+	}
+}
+
+func TestStepAvoidTargetNotVisibleObservationIsZeroedButGoalStaysActive(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:vindicator"
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	for i := 97; i <= 100; i++ {
+		if got := result.Observation.Values[i]; got != 0 {
+			t.Fatalf("Values[%d] = %v, want 0 (nothing visible)", i, got)
+		}
+	}
+	if got := result.Observation.Values[101]; got != 1 {
+		t.Fatalf("goalAvoidActive = %v, want 1 (task is configured, even though nothing's visible)", got)
+	}
+}
+
+func TestStepAvoidTargetVisiblePositionReflectedInObservation(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setAvoidTarget("minecraft:vindicator", 9, 3, 0, 4)
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:vindicator"
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[97]; got != 3 {
+		t.Fatalf("avoidDx = %v, want 3", got)
+	}
+	if got := result.Observation.Values[98]; got != 0 {
+		t.Fatalf("avoidDy = %v, want 0", got)
+	}
+	if got := result.Observation.Values[99]; got != 4 {
+		t.Fatalf("avoidDz = %v, want 4", got)
+	}
+	if got := result.Observation.Values[100]; got != 1 {
+		t.Fatalf("avoidVisible = %v, want 1", got)
+	}
+}
+
+// TestStepAvoidPhiShapingRewardsIncreasingDistance isolates the avoid
+// task's own Φ-shaping term: the bot never moves (ActionWait both steps,
+// GoToTargetDisabled so there's no base-distance term either), so every
+// other reward component is identical across the two steps and cancels
+// out of the difference — only the avoid target's own movement (farther
+// away, between the two steps) should show up in reward2-reward1, and it
+// should equal exactly avoidPhi(10,12)-avoidPhi(4,12) for the default
+// (unlisted-mob-type) profile's SafeRadius of 12.
+func TestStepAvoidPhiShapingRewardsIncreasingDistance(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	// "minecraft:zombie" is deliberately not in avoidProfiles - this test
+	// exercises the default profile (SafeRadius 12), not a listed one.
+	agent.setAvoidTarget("minecraft:zombie", 9, 4, 0, 0) // distance 4
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:zombie"
+	cfg.GoToTargetDisabled = true
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result1, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step 1: %v", err)
+	}
+	agent.moveAvoidTarget(10, 0, 0) // distance 10, farther away - safer
+	result2, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step 2: %v", err)
+	}
+	gotDelta := result2.Reward - result1.Reward
+	wantDelta := float32(10.0/12.0 - 4.0/12.0)
+	if diff := gotDelta - wantDelta; diff > 1e-4 || diff < -1e-4 {
+		t.Fatalf("reward2-reward1 = %v, want %v (the avoidPhi shaping delta alone)", gotDelta, wantDelta)
+	}
+}
+
+func TestStepAvoidFailureFiresOnHealthDropWhileTargetInRange(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setHealth(20, 20, 20)
+	agent.setAvoidTarget("minecraft:vindicator", 9, 4, 0, 0)
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:vindicator"
+	cfg.GoToTargetDisabled = true
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	agent.setHealth(15, 20, 20) // took damage while the avoid target was in range
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if !result.Done {
+		t.Fatalf("Done = false, want true (avoid failure)")
+	}
+	if got := env.DoneReason(); got != "avoid_failure" {
+		t.Fatalf("DoneReason() = %q, want %q", got, "avoid_failure")
+	}
+	if result.Reward >= -5 {
+		t.Fatalf("Reward = %v, want very negative (avoidFailurePenalty applied)", result.Reward)
+	}
+}
+
+func TestStepAvoidFailureDoesNotFireWithoutAvoidTargetConfigured(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setHealth(20, 20, 20)
+	cfg := testConfig()
+	cfg.GoToTargetDisabled = true
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	agent.setHealth(15, 20, 20)
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := env.DoneReason(); got == "avoid_failure" {
+		t.Fatalf("DoneReason() = %q, want anything but that (no avoid task configured)", got)
+	}
+	_ = result
+}
+
+// TestStepAvoidFailureDoesNotFireWhenVisibilityGatedTargetOutOfSight: the
+// default profile (unlisted mob type) is VisibilityGated:true, so a
+// health drop while the avoid target is configured but not currently
+// visible must not count as an avoid failure — cover genuinely helps
+// against this mob type, matching a real player's own experience.
+func TestStepAvoidFailureDoesNotFireWhenVisibilityGatedTargetOutOfSight(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setHealth(20, 20, 20)
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:vindicator"
+	cfg.GoToTargetDisabled = true
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	agent.setHealth(15, 20, 20) // damage from something else - the avoid target was never visible
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := env.DoneReason(); got == "avoid_failure" {
+		t.Fatalf("DoneReason() = %q, want anything but that (target never visible, and it's VisibilityGated)", got)
+	}
+	_ = result
+}
+
+// TestStepAvoidFailureFiresForNonVisibilityGatedTargetEvenOutOfSight: "vex"
+// is configured VisibilityGated:false in avoidProfiles — its danger
+// ignores walls, so a health drop while it's raw-trackable (but not
+// LOS-visible) must still count as an avoid failure.
+func TestStepAvoidFailureFiresForNonVisibilityGatedTargetEvenOutOfSight(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setHealth(20, 20, 20)
+	agent.setAvoidRawOnlyTarget("minecraft:vex", 77, 4, 0, 0)
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:vex"
+	cfg.GoToTargetDisabled = true
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	agent.setHealth(15, 20, 20)
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if !result.Done {
+		t.Fatalf("Done = false, want true (vex's danger ignores walls)")
+	}
+	if got := env.DoneReason(); got != "avoid_failure" {
+		t.Fatalf("DoneReason() = %q, want %q", got, "avoid_failure")
+	}
+	// The observation stays LOS-gated regardless - the policy never saw this coming.
+	if got := result.Observation.Values[100]; got != 0 {
+		t.Fatalf("avoidVisible = %v, want 0 (still LOS-gated even though it's VisibilityGated:false for reward purposes)", got)
 	}
 }

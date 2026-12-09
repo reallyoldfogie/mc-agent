@@ -117,6 +117,16 @@ const (
 	// task, combat included (see Config.CombatTargetMobType's own doc
 	// comment).
 	combatRewardBonus float32 = 10.0
+	// avoidFailurePenalty is added once, the step the bot's own health is
+	// observed to drop while Config.AvoidTargetMobType was in range
+	// (docs/plans/27-stealth-avoidance-task-kind.md gap 1, local to
+	// mc-rsi-trainer and untracked) - symmetric in magnitude to
+	// combatRewardBonus, combat's own inverse. An approximation, not
+	// literal attacker-ID attribution: rlenv has no damage-source
+	// plumbing today (see Step's own avoidFailureThisStep check). The
+	// episode ends immediately on this event, same as every other task
+	// bonus/penalty here.
+	avoidFailurePenalty float32 = -10.0
 	// placeRewardBonus is added once, the step Config.PlaceTargetItem's
 	// held inventory count is observed to decrease (placing consumes one
 	// unit) during a standalone (non-chain) placement episode — same
@@ -295,4 +305,24 @@ func distance3(x1, y1, z1, x2, y2, z2 float64) float64 {
 func distanceXZ(x1, z1, x2, z2 float64) float64 {
 	dx, dz := x2-x1, z2-z1
 	return math.Sqrt(dx*dx + dz*dz)
+}
+
+// avoidPhi is the avoid task's own potential-based shaping value (docs/
+// plans/27-stealth-avoidance-task-kind.md gap 1): 0 right on top of the
+// threat, 1 at or beyond safeRadius. Saturating, not unbounded, by
+// design - once distance >= safeRadius there's no further gradient to
+// chase, so there's no reward incentive for the policy to keep fleeing
+// past "safe," only to reach and hold it (the design doc's own answer to
+// "a badly-shaped reward could degenerate into running to a map edge").
+// Step computes reward += avoidPhi(now) - avoidPhi(previous) every step,
+// the same potential-based shaping shape distanceRewardScale's own term
+// already uses for goto, just inverted and clamped. distance == +Inf
+// (avoidDangerDistanceNow's own "not dangerous" sentinel) correctly
+// saturates to 1 via the same math.Min as any other large distance.
+func avoidPhi(distance, safeRadius float64) float32 {
+	if safeRadius <= 0 {
+		return 1
+	}
+	clamped := math.Max(0, math.Min(distance, safeRadius))
+	return float32(clamped / safeRadius)
 }

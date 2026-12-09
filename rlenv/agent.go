@@ -70,4 +70,24 @@ type LiveAgent interface {
 	// specific resolved entity ID (docs/plans/
 	// RL_ACTION_SPACE_EXPANSION_II.md Phase 5).
 	GetEntityHealth(entityID int32) (health float32, found bool)
+
+	// GetEntityTypeID resolves an entity type name (e.g.
+	// "minecraft:vex") to its registry type ID — see
+	// models.PlanAgent.GetEntityTypeID's own doc comment. Used alongside
+	// FindNearestEntityByType by Environment.avoidDangerDistanceNow's raw,
+	// non-visibility-gated lookup for mob types whose danger ignores
+	// walls (docs/plans/27-stealth-avoidance-task-kind.md, local to
+	// mc-rsi-trainer and untracked).
+	GetEntityTypeID(entityName string) (int32, bool)
+
+	// FindNearestEntityByType finds the nearest tracked entity of a given
+	// type ID to a position, honoring the same perception-effects cap
+	// FindNearestVisibleEntityOfType's own underlying lookup does when
+	// honorPerceptionEffects is true — see models.Agent.
+	// FindNearestEntityByType's own doc comment. Unlike
+	// FindNearestVisibleEntityOfType, this does no line-of-sight check at
+	// all - deliberately, for Environment.avoidDangerDistanceNow's
+	// VisibilityGated:false case, where the whole point is a raw distance
+	// regardless of occlusion.
+	FindNearestEntityByType(entityType int32, x, y, z float64, honorPerceptionEffects bool) (entityID int32, distance float64, found bool)
 }

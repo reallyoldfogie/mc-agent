@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/rand"
 	"sort"
 	"strings"
 	"time"
@@ -1045,6 +1046,82 @@ func (a *agent) SeedEntity(ctx context.Context, mobType string, radius int, nbt 
 		}
 		if !time.Now().Before(deadline) {
 			return 0, fmt.Errorf("seed entity: summoned %s but it never became visible to this bot within %s", normalized, seedSyncTimeout)
+		}
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(seedSyncPollInterval):
+		}
+	}
+}
+
+// seedEntityCoordsInRange is seedEntityCoords generalized to a distance
+// range instead of a fixed offset - SeedAvoidMob's own need (starting far
+// enough from a hostile mob that a typical avoidProfiles.SafeRadius isn't
+// already violated at spawn), unlike seedEntityCoords' other callers
+// (SeedEntity's combat/creeper/spear/mace callers above), which all want
+// the mob close, not far. Picks a horizontal offset uniformly in
+// [minDistance, maxDistance] along +X, mirroring seedEntityCoords' own
+// fixed +X direction rather than inventing an angle - a single fixed
+// bearing is enough since avoid's danger geometry (rlenv's own
+// avoidProfiles) doesn't vary by direction.
+func seedEntityCoordsInRange(x, y, z float64, minDistance, maxDistance int) (int64, int64, int64) {
+	offset := minDistance
+	if maxDistance > minDistance {
+		offset += rand.Intn(maxDistance - minDistance + 1)
+	}
+	return int64(math.Floor(x)) + int64(offset), int64(math.Floor(y)), int64(math.Floor(z))
+}
+
+// SeedAvoidMob ensures a live, AI-enabled instance of mobType exists
+// between minDistance and maxDistance blocks of the bot, via RCON
+// "summon" — training convenience only, same scope note as SeedEntity's
+// own doc comment, for avoid episode seeding (docs/plans/
+// 27-stealth-avoidance-task-kind.md, local to mc-rsi-trainer and
+// untracked). Placed far via seedEntityCoordsInRange, not close via
+// seedEntityCoords — the opposite distance goal from SeedCombatMob/
+// SeedCreeperForGunpowder/SeedSpearMob/SeedMaceMob, all of which want
+// their mob within melee/ranged reach immediately. Deliberately NOT
+// NoAI-tagged (empty nbt), same reasoning as SeedCreeperForGunpowder's
+// own doc comment: this task's entire point is managing a live threat,
+// so tagging it NoAI would remove the actual skill being trained. No
+// weapon equip, unlike SeedCombatMob/SeedCreeperForGunpowder — avoid
+// needs none. Requires RCON.
+//
+// A no-op (returning the existing instance's ID) if FindNearestEntityByType
+// already finds one within [minDistance, maxDistance] — same "already
+// there" check SeedEntity's own doc comment describes, adapted to a range
+// instead of an upper bound alone.
+func (a *agent) SeedAvoidMob(ctx context.Context, mobType string, minDistance, maxDistance int) (int32, error) {
+	if a.cfg.RCON == nil {
+		return 0, fmt.Errorf("seed avoid mob: RCON not configured for this agent")
+	}
+	normalized := normalizeItemName(mobType)
+	typeID, ok := a.GetEntityTypeID(normalized)
+	if !ok {
+		return 0, fmt.Errorf("seed avoid mob: unknown entity type %q", mobType)
+	}
+	pos, ok := a.GetPositionSimple()
+	if !ok {
+		return 0, fmt.Errorf("seed avoid mob: position not yet known")
+	}
+	if entityID, distance, found := a.FindNearestEntityByType(typeID, pos.X, pos.Y, pos.Z, true); found && distance >= float64(minDistance) && distance <= float64(maxDistance) {
+		return entityID, nil
+	}
+
+	x, y, z := seedEntityCoordsInRange(pos.X, pos.Y, pos.Z, minDistance, maxDistance)
+	cmd := fmt.Sprintf("summon %s %d %d %d", normalized, x, y, z)
+	if _, err := a.cfg.RCON.Exec(ctx, cmd); err != nil {
+		return 0, fmt.Errorf("summon %s via RCON: %w", normalized, err)
+	}
+
+	deadline := time.Now().Add(seedSyncTimeout)
+	for {
+		if entityID, distance, found := a.FindNearestEntityByType(typeID, float64(x), float64(y), float64(z), true); found && distance <= seedEntitySyncRadius {
+			return entityID, nil
+		}
+		if !time.Now().Before(deadline) {
+			return 0, fmt.Errorf("seed avoid mob: summoned %s but it never became visible to this bot within %s", normalized, seedSyncTimeout)
 		}
 		select {
 		case <-ctx.Done():

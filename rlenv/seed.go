@@ -238,6 +238,31 @@ func DefaultEpisodeSeeder(ctx context.Context, agent SeedAgent, cfg Config) erro
 			}
 		}
 	}
+	if cfg.AvoidTargetMobType != "" {
+		// Optional, same pattern as the other task branches above
+		// (docs/plans/27-stealth-avoidance-task-kind.md, local to
+		// mc-rsi-trainer and untracked). Unlike CombatRadius's single
+		// value, avoid needs a range: starting too close would put most
+		// avoidProfiles entries' SafeRadius already violated before the
+		// policy takes a single action (see agent.SeedAvoidMob's own doc
+		// comment for why this can't reuse SeedEntity's fixed-offset
+		// placement combat/creeper/spear/mace all share above).
+		if avoidSeeder, ok := agent.(AvoidSeedAgent); ok {
+			radius := cfg.AvoidRadius
+			if radius <= 0 {
+				radius = DefaultConfig().AvoidRadius
+			}
+			// The resulting entity ID isn't needed here — Environment
+			// resolves its own target position/ID separately via
+			// refreshAvoidTarget. minDistance is half of maxDistance: far
+			// enough to not already violate a typical SafeRadius at
+			// spawn, close enough to still be reachable within
+			// AvoidRadius's own search.
+			if _, err := avoidSeeder.SeedAvoidMob(ctx, cfg.AvoidTargetMobType, int(radius)/2, int(radius)); err != nil {
+				return fmt.Errorf("seeding avoid mob: %w", err)
+			}
+		}
+	}
 	if cfg.CreeperGunpowderActive {
 		// Optional, same pattern as the other task branches above.
 		if creeperSeeder, ok := agent.(CreeperSeedAgent); ok {
@@ -375,6 +400,21 @@ type CombatSeedAgent interface {
 	// blocks of the bot (via SeedEntity) and a weapon equipped — see
 	// agent.SeedCombatMob's own doc comment.
 	SeedCombatMob(ctx context.Context, mobType string, radius int) (entityID int32, err error)
+}
+
+// AvoidSeedAgent is the optional capability an avoid episode needs
+// (docs/plans/27-stealth-avoidance-task-kind.md, local to mc-rsi-trainer
+// and untracked): summoning a hostile mob to flee from, at a distance
+// (not the fixed 2-block offset SeedEntity's other callers above share)
+// so the episode doesn't start with the policy's SafeRadius already
+// violated. No weapon equip, unlike CombatSeedAgent — avoid needs none.
+type AvoidSeedAgent interface {
+	// SeedAvoidMob ensures a live, AI-enabled instance of mobType exists
+	// between minDistance and maxDistance blocks of the bot (deliberately
+	// not NoAI-tagged - managing a live threat is the whole point of this
+	// task, same reasoning as agent.SeedCreeperForGunpowder's own doc
+	// comment) — see agent.SeedAvoidMob's own doc comment.
+	SeedAvoidMob(ctx context.Context, mobType string, minDistance, maxDistance int) (entityID int32, err error)
 }
 
 // CreeperSeedAgent is the optional capability a creeper-gunpowder episode

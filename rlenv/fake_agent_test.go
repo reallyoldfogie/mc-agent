@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -275,6 +276,24 @@ type fakeAgent struct {
 	combatHealth              float32
 	combatVisible             bool
 	runCombatCalls            []runCombatCall
+
+	// Avoid simulation (docs/plans/27-stealth-avoidance-task-kind.md,
+	// local to mc-rsi-trainer and untracked): a single target mob type,
+	// avoidTargetType, visible at (avoidX,Y,Z) with entity ID
+	// avoidEntityID while avoidVisible - mirrors combatTargetType/
+	// combatX/Y/Z/combatEntityID/combatVisible's own shape exactly, for
+	// FindNearestVisibleEntityOfType's LOS-gated path. avoidRawVisible is
+	// separate and additionally simulates a raw (non-LOS)
+	// FindNearestEntityByType hit via avoidTypeID - lets a test exercise
+	// avoidDangerDistanceNow's VisibilityGated:false fallback even while
+	// avoidVisible is false, which a real LOS-gated
+	// FindNearestVisibleEntityOfType result alone could never model.
+	avoidTargetType         string
+	avoidX, avoidY, avoidZ  float64
+	avoidEntityID           int32
+	avoidVisible            bool
+	avoidRawVisible         bool
+	avoidTypeID             int32
 
 	// Standalone Place simulation (docs/plans/RL_ACTION_SPACE_EXPANSION_III.md
 	// item 2): a single target item, placeTargetName, with held count
@@ -578,6 +597,57 @@ func (f *fakeAgent) setCombatTarget(entityType string, entityID int32, x, y, z f
 	f.combatX, f.combatY, f.combatZ = x, y, z
 	f.combatHealth = health
 	f.combatVisible = true
+	f.mu.Unlock()
+}
+
+// setAvoidTarget configures the simulated avoid target as LOS-visible at
+// (x,y,z) with the given entity ID — the avoid-task analogue of
+// setCombatTarget, same shape, no health (avoid has none to track).
+func (f *fakeAgent) setAvoidTarget(entityType string, entityID int32, x, y, z float64) {
+	f.mu.Lock()
+	f.avoidTargetType = entityType
+	f.avoidEntityID = entityID
+	f.avoidX, f.avoidY, f.avoidZ = x, y, z
+	f.avoidVisible = true
+	f.mu.Unlock()
+}
+
+// moveAvoidTarget updates the simulated avoid target's position without
+// otherwise changing its visibility/raw-trackability flags - for a test
+// that needs the target to move between two Steps (e.g. a Φ-shaping delta
+// check) without re-declaring everything setAvoidTarget/
+// setAvoidRawOnlyTarget already set up.
+func (f *fakeAgent) moveAvoidTarget(x, y, z float64) {
+	f.mu.Lock()
+	f.avoidX, f.avoidY, f.avoidZ = x, y, z
+	f.mu.Unlock()
+}
+
+// clearAvoidVisible makes the simulated avoid target no longer
+// LOS-visible (FindNearestVisibleEntityOfType stops reporting it) while
+// leaving avoidTargetType/avoidX/Y/Z untouched - for exercising a
+// VisibilityGated:false mob type's raw fallback path together with
+// setAvoidRawOnlyTarget.
+func (f *fakeAgent) clearAvoidVisible() {
+	f.mu.Lock()
+	f.avoidVisible = false
+	f.mu.Unlock()
+}
+
+// setAvoidRawOnlyTarget configures the simulated avoid target as
+// raw-trackable (FindNearestEntityByType/GetEntityTypeID) at (x,y,z) with
+// the given entity type ID, WITHOUT making it LOS-visible — models a
+// VisibilityGated:false mob type's "not visible, but still dangerous
+// behind a wall" case (avoidDangerDistanceNow's own fallback path), which
+// a real LOS-gated FindNearestVisibleEntityOfType result could never
+// itself produce.
+func (f *fakeAgent) setAvoidRawOnlyTarget(entityType string, typeID int32, x, y, z float64) {
+	f.mu.Lock()
+	f.avoidTargetType = entityType
+	f.avoidTypeID = typeID
+	f.avoidX, f.avoidY, f.avoidZ = x, y, z
+	f.avoidRawVisible = true
+	f.avoidVisible = false
 	f.mu.Unlock()
 }
 
@@ -913,6 +983,9 @@ func (f *fakeAgent) FindNearestVisibleEntityOfType(_ context.Context, entityType
 	if f.combatVisible && f.combatTargetType != "" && entityTypeName == f.combatTargetType {
 		return f.combatEntityID, f.combatX, f.combatY, f.combatZ, true, nil
 	}
+	if f.avoidVisible && f.avoidTargetType != "" && entityTypeName == f.avoidTargetType {
+		return f.avoidEntityID, f.avoidX, f.avoidY, f.avoidZ, true, nil
+	}
 	if f.creeperVisible && entityTypeName == "minecraft:creeper" {
 		return f.creeperEntityID, f.creeperX, f.creeperY, f.creeperZ, true, nil
 	}
@@ -923,6 +996,34 @@ func (f *fakeAgent) FindNearestVisibleEntityOfType(_ context.Context, entityType
 		return f.maceEntityID, f.maceX, f.maceY, f.maceZ, true, nil
 	}
 	return 0, 0, 0, 0, false, nil
+}
+
+// GetEntityTypeID reports avoidTypeID when entityName matches
+// avoidTargetType — found=false otherwise, matching
+// models.PlanAgent.GetEntityTypeID's own contract. Only the avoid
+// simulation needs this today.
+func (f *fakeAgent) GetEntityTypeID(entityName string) (int32, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.avoidTargetType != "" && entityName == f.avoidTargetType {
+		return f.avoidTypeID, true
+	}
+	return 0, false
+}
+
+// FindNearestEntityByType reports the simulated avoid target's raw
+// (non-LOS) position/distance when entityType matches avoidTypeID and
+// avoidRawVisible is set — found=false otherwise, matching
+// models.Agent.FindNearestEntityByType's own contract. honorPerceptionEffects
+// is accepted but ignored: no test here needs to distinguish it.
+func (f *fakeAgent) FindNearestEntityByType(entityType int32, x, y, z float64, _ bool) (entityID int32, distance float64, found bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.avoidRawVisible && entityType == f.avoidTypeID {
+		dx, dy, dz := f.avoidX-x, f.avoidY-y, f.avoidZ-z
+		return f.avoidEntityID, math.Sqrt(dx*dx + dy*dy + dz*dz), true
+	}
+	return 0, 0, false
 }
 
 // GetEntityHealth reports the simulated combat target's health when
