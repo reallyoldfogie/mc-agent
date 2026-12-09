@@ -13,7 +13,7 @@ import (
 	"github.com/reallyoldfogie/mc-agent/structure"
 )
 
-const helpText = "Commands: help, pos, say <text>, testMove, moveTo <x> <y> <z> (pathfinding), lineTo <x> <y> <z> (straight-line), moveForward <distance>, moveUp <distance>, moveUpAndSneak <distance>, moveToAndSneak <x> <y> <z>, lineToAndSneak <x> <y> <z>, stopSneak, findPath <x> <y> <z>, testPath, follow [<player>], stopFollow, followStatus, startTracking, stopTracking, fireBow, fireBowAt <x> <y> <z> | nearest | <player>, attackEntity <entityID> [sneaking], shield <raise|lower>, fireCrossbowAt <entityID>, throwTridentAt <entityID>, spearJab <entityID> <itemName>, spearCharge <entityID> <itemName> <holdMs> <engagedMs> <tiredMs> [minSpeed] [minAlignment], spearChargeWithApproach <entityID> <itemName> <holdMs> <engagedMs> <tiredMs> [minSpeed] [minAlignment], maceAttack <entityID> <itemName>, maceSmash <entityID> <itemName>, maceSmashWithApproach <entityID> <itemName>, runCombat [radius] [includeNeutral], runCombatWithPolicy <radius> [includePlayers] [includeNeutral], mount <entityID | entityType>, dismount, vehiclejump [power], mine <x> <y> <z> | <blockName> [radius], mineRemembered <blockName>, fetchRemembered <itemName>, sleep [<x> <y> <z>], wakeUp, lookAround [radius], pickUpNearbyItem [maxDistance], pickUpItem <x> <y> <z> | <itemName> [maxDistance], usePortal [maxDistance] | <x> <y> <z>, lightPortal [maxDistance], killCreeperForGunpowder, craft <itemName>, place <itemName>, buildStructure <path> <x> <y> <z>, materialList <structurePath> [exportPath], craftPlan <itemName> [count], equip <item>, useItem [offhand], flyTo <x> <y> <z>, fly, land, followCam <playerName> [maxDistance], stopFollowCam, planStatus, planStop"
+const helpText = "Commands: help, pos, say <text>, testMove, moveTo <x> <y> <z> (pathfinding), lineTo <x> <y> <z> (straight-line), moveForward <distance>, moveUp <distance>, moveUpAndSneak <distance>, moveToAndSneak <x> <y> <z>, lineToAndSneak <x> <y> <z>, startSneak, stopSneak, findPath <x> <y> <z>, testPath, follow [<player>], stopFollow, followStatus, startTracking, stopTracking, fireBow, fireBowAt <x> <y> <z> | nearest | <player>, attackEntity <entityID> [sneaking], shield <raise|lower>, fireCrossbowAt <entityID>, throwTridentAt <entityID>, spearJab <entityID> <itemName>, spearCharge <entityID> <itemName> <holdMs> <engagedMs> <tiredMs> [minSpeed] [minAlignment], spearChargeWithApproach <entityID> <itemName> <holdMs> <engagedMs> <tiredMs> [minSpeed] [minAlignment], maceAttack <entityID> <itemName>, maceSmash <entityID> <itemName>, maceSmashWithApproach <entityID> <itemName>, runCombat [radius] [includeNeutral], runCombatWithPolicy <radius> [includePlayers] [includeNeutral], mount <entityID | entityType>, dismount, vehiclejump [power], mine <x> <y> <z> | <blockName> [radius], mineRemembered <blockName>, fetchRemembered <itemName>, sleep [<x> <y> <z>], wakeUp, lookAround [radius], pickUpNearbyItem [maxDistance], pickUpItem <x> <y> <z> | <itemName> [maxDistance], usePortal [maxDistance] | <x> <y> <z>, lightPortal [maxDistance], killCreeperForGunpowder, craft <itemName>, place <itemName>, buildStructure <path> <x> <y> <z>, materialList <structurePath> [exportPath], craftPlan <itemName> [count], equip <item>, useItem [offhand], flyTo <x> <y> <z>, fly, land, followCam <playerName> [maxDistance], stopFollowCam, planStatus, planStop"
 
 func parseFloat(s string) (float64, error) {
 	return strconv.ParseFloat(s, 64)
@@ -386,11 +386,39 @@ func (LineToAndSneak) Execute(ctx context.Context, agent models.CommandAgent, ar
 	return completion, nil
 }
 
+// StartSneak is StopSneak's counterpart: a standalone "start sneaking and
+// hold it" command, with no movement attached (MoveUpAndSneak/
+// MoveToAndSneak(Quiet)/LineToAndSneak all sneak only as a byproduct of a
+// move). Built for rlenv's ActionStartSneak - a policy choosing to sneak as
+// its own per-step action, not an arrival flourish. Sets the durable
+// standing-sneak intent (models.MovementExecutor.SetStandingSneak) so the
+// request survives whatever the bot does next (navigation, sideways
+// recovery, idle) - see that method's own doc comment - and also calls
+// StartSneaking directly for an immediate effect/chat confirmation,
+// instead of waiting on the next physics tick to pick the standing
+// request up.
+type StartSneak struct{}
+
+func (StartSneak) Name() string  { return "startsneak" }
+func (StartSneak) Usage() string { return "startSneak" }
+func (StartSneak) Execute(ctx context.Context, agent models.CommandAgent, _ []string) (models.Completion, error) {
+	agent.SetStandingSneak(true)
+	if err := agent.StartSneaking(); err != nil {
+		_ = agent.SendChat("Failed to start sneaking: " + err.Error())
+		return models.Done(nil), nil
+	}
+	_ = agent.SendChat("Started sneaking")
+	return models.Done(nil), nil
+}
+
+// StopSneak clears the durable standing-sneak intent (see StartSneak's own
+// doc comment) and calls StopSneaking directly for an immediate effect.
 type StopSneak struct{}
 
 func (StopSneak) Name() string  { return "stopsneak" }
 func (StopSneak) Usage() string { return "stopSneak" }
 func (StopSneak) Execute(ctx context.Context, agent models.CommandAgent, _ []string) (models.Completion, error) {
+	agent.SetStandingSneak(false)
 	if err := agent.StopSneaking(); err != nil {
 		_ = agent.SendChat("Failed to stop sneaking: " + err.Error())
 		return models.Done(nil), nil

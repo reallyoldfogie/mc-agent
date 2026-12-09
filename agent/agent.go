@@ -1996,6 +1996,19 @@ func (a *agent) IsGliding() bool {
 	return a.moveExec.IsGliding()
 }
 
+// IsSneaking returns whether the agent is currently sneaking. Returns false
+// when no movement executor is active.
+func (a *agent) IsSneaking() bool {
+	a.movementMu.RLock()
+	defer a.movementMu.RUnlock()
+
+	if a.moveExec == nil {
+		return false
+	}
+
+	return a.moveExec.IsSneaking()
+}
+
 // SetManualJump sets whether the jump button is pressed for manual control.
 // For camels, holding jump charges the dash; releasing fires the impulse.
 func (a *agent) SetManualJump(enabled bool) error {

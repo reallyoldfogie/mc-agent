@@ -71,13 +71,15 @@ func TestObservationSizeAndActionSpace(t *testing.T) {
 	// Phase 7's rlenv follow-up; 86-89 are
 	// craftIngredientDx/Dy/Dz/craftIngredientValid and 90-93 are
 	// placeIngredientDx/Dy/Dz/placeIngredientValid, both added by
-	// docs/plans/PERSISTENT_WORLD_MEMORY_PLAN.md (local/untracked) —
-	// see observation.go's own doc comment on observationSize for the
+	// docs/plans/PERSISTENT_WORLD_MEMORY_PLAN.md (local/untracked); 96 is
+	// isSneaking, added alongside ActionStartSneak/ActionStopSneak by
+	// docs/plans/27-stealth-avoidance-task-kind.md (local/untracked) Phase
+	// A — see observation.go's own doc comment on observationSize for the
 	// full layout. This exact value is also what makes cmd/rl-train's
 	// EnvironmentID ("mc-agent-rlenv:actions=%d:obs=%d") automatically
 	// reject an old checkpoint trained against a shorter observation.
-	if got := env.ObservationSize(); got != 96 {
-		t.Fatalf("ObservationSize() = %d, want 96", got)
+	if got := env.ObservationSize(); got != 97 {
+		t.Fatalf("ObservationSize() = %d, want 97", got)
 	}
 	if got := env.ActionSpace(); got != rlenv.NumActions {
 		t.Fatalf("ActionSpace() = %d, want %d", got, rlenv.NumActions)
@@ -92,8 +94,8 @@ func TestResetCapturesOriginAndPosesTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Reset: %v", err)
 	}
-	if len(obs.Values) != 96 {
-		t.Fatalf("len(obs.Values) = %d, want 96 (see TestObservationSizeAndActionSpace's own comment)", len(obs.Values))
+	if len(obs.Values) != 97 {
+		t.Fatalf("len(obs.Values) = %d, want 97 (see TestObservationSizeAndActionSpace's own comment)", len(obs.Values))
 	}
 	if dx := obs.Values[0]; dx != 5 {
 		t.Fatalf("dx = %v, want 5 (target offset)", dx)
@@ -2348,6 +2350,74 @@ func TestResetStopsSneakingLeftOverFromThePreviousEpisode(t *testing.T) {
 	}
 	if agent.sneaking {
 		t.Fatalf("sneaking = true, want false after Reset")
+	}
+}
+
+// --- ActionStartSneak / ActionStopSneak (docs/plans/27-stealth-avoidance-task-kind.md, local/untracked, Phase A) ---
+
+// TestStepStartSneakAndStopSneakDispatchAndReflectInObservation mirrors
+// TestStepDismountAndVehicleJumpDispatchWhileMounted's own shape: drive the
+// new actions through the real Step dispatch path (not just unit-test the
+// executor/command in isolation) and confirm both the agent's own sneaking
+// state and the new isSneaking observation feature (index 96) track it.
+func TestStepStartSneakAndStopSneakDispatchAndReflectInObservation(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if agent.IsSneaking() {
+		t.Fatalf("IsSneaking() = true, want false right after Reset")
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionStartSneak)
+	if err != nil {
+		t.Fatalf("Step (startsneak): %v", err)
+	}
+	if !agent.IsSneaking() {
+		t.Fatalf("IsSneaking() = false, want true after ActionStartSneak")
+	}
+	if got := result.Observation.Values[96]; got != 1 {
+		t.Fatalf("isSneaking = %v, want 1 after ActionStartSneak", got)
+	}
+
+	result, err = env.Step(context.Background(), rlenv.ActionStopSneak)
+	if err != nil {
+		t.Fatalf("Step (stopsneak): %v", err)
+	}
+	if agent.IsSneaking() {
+		t.Fatalf("IsSneaking() = true, want false after ActionStopSneak")
+	}
+	if got := result.Observation.Values[96]; got != 0 {
+		t.Fatalf("isSneaking = %v, want 0 after ActionStopSneak", got)
+	}
+}
+
+// TestActionMaskStartSneakAndStopSneakAlwaysLegal pins down
+// ActionStartSneak/ActionStopSneak's always-legal status (same reasoning as
+// ActionWait/ActionGoToTarget, per actionLegal's own switch) regardless of
+// current sneak state or Config.
+func TestActionMaskStartSneakAndStopSneakAlwaysLegal(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if legal := env.ActionMask()[rlenv.ActionStartSneak]; !legal {
+		t.Fatalf("ActionStartSneak legal = false, want true")
+	}
+	if legal := env.ActionMask()[rlenv.ActionStopSneak]; !legal {
+		t.Fatalf("ActionStopSneak legal = false, want true")
+	}
+
+	if _, err := env.Step(context.Background(), rlenv.ActionStartSneak); err != nil {
+		t.Fatalf("Step (startsneak): %v", err)
+	}
+	if legal := env.ActionMask()[rlenv.ActionStartSneak]; !legal {
+		t.Fatalf("ActionStartSneak legal = false, want true (still legal while already sneaking)")
+	}
+	if legal := env.ActionMask()[rlenv.ActionStopSneak]; !legal {
+		t.Fatalf("ActionStopSneak legal = false, want true")
 	}
 }
 

@@ -542,7 +542,15 @@ func TestPhysicsExecutor_Sprint(t *testing.T) {
 	// TODO: Need to add validation that changing the Sprint value is reflected by IsSprinting
 }
 
-// TestPhysicsExecutor_Sneak tests sneak state management
+// TestPhysicsExecutor_Sneak tests sneak state management. The previous
+// version of this test (stale, not actually true of the current code)
+// claimed StartSneaking/StopSneaking couldn't be exercised here because a
+// nil client would panic — movementPacketSender.StartSneaking/StopSneaking
+// (movement/movement_packet_sender.go) both explicitly check for a nil
+// client first and just update their own isSneaking field directly in that
+// case, exactly createTestPhysicsExecutor's own setup (client: nil) — so
+// this is safe to test directly, and leaving it untested was the actual
+// gap, not a real limitation.
 func TestPhysicsExecutor_Sneak(t *testing.T) {
 	exec := createTestPhysicsExecutor()
 
@@ -551,11 +559,70 @@ func TestPhysicsExecutor_Sneak(t *testing.T) {
 		t.Error("Should not be sneaking initially")
 	}
 
-	// Note: We can't actually test StartSneaking/StopSneaking with nil client
-	// because it will panic trying to send packets. The state management
-	// is tested through movementPacketSender tests in executor_test.go
-	// Just verify the IsSneaking method works
-	// TODO: Need to add validation that changing the Sneak value is reflected by IsSneak
+	if err := exec.StartSneaking(); err != nil {
+		t.Fatalf("StartSneaking returned an error: %v", err)
+	}
+	if !exec.IsSneaking() {
+		t.Error("Should be sneaking after StartSneaking")
+	}
+
+	if err := exec.StopSneaking(); err != nil {
+		t.Fatalf("StopSneaking returned an error: %v", err)
+	}
+	if exec.IsSneaking() {
+		t.Error("Should not be sneaking after StopSneaking")
+	}
+}
+
+// TestIsClimbStepKind pins down the exact step-kind boundary
+// generateNavigationInputsLocked's own call to isClimbStepKind depends on:
+// an externally-requested standing sneak (StartSneaking) must never be
+// honored for these five kinds specifically (sneaking prevents ladder
+// descent — see isClimbStepKind's own doc comment), and must be honored
+// for every other kind. Enumerating the complete step-kind list here turns
+// that into an explicit, reviewable assertion that breaks loudly if a
+// future step kind is added without a decision being made about which side
+// of this boundary it belongs on, rather than silently defaulting to one
+// side.
+func TestIsClimbStepKind(t *testing.T) {
+	climbKinds := map[pathfinding.MovementType]bool{
+		pathfinding.Climb:        true,
+		pathfinding.EnterClimb:   true,
+		pathfinding.ExitClimb:    true,
+		pathfinding.JumpToClimb:  true,
+		pathfinding.Jump2ToClimb: true,
+	}
+
+	allKinds := []pathfinding.MovementType{
+		pathfinding.Traverse, pathfinding.Sprint, pathfinding.AscendStairs, pathfinding.DescendStairs,
+		pathfinding.AscendJump, pathfinding.Descend, pathfinding.Jump2,
+		pathfinding.DiagonalTraverse, pathfinding.DiagonalAscend,
+		pathfinding.Swim, pathfinding.WadeWater,
+		pathfinding.Climb, pathfinding.EnterClimb, pathfinding.ExitClimb, pathfinding.JumpToClimb, pathfinding.Jump2ToClimb,
+		pathfinding.SwimUp, pathfinding.SwimDown, pathfinding.ExitWater,
+		pathfinding.Drop2North, pathfinding.Drop2South, pathfinding.Drop2East, pathfinding.Drop2West,
+		pathfinding.TraverseNorthEast, pathfinding.TraverseNorthWest, pathfinding.TraverseSouthEast, pathfinding.TraverseSouthWest,
+		pathfinding.Sneak, pathfinding.SneakThrough, pathfinding.SneakTraverse,
+		pathfinding.MountVehicle, pathfinding.DismountVehicle, pathfinding.PlaceVehicle,
+		pathfinding.VehicleTraverse, pathfinding.VehicleAscend, pathfinding.VehicleLavaTraverse,
+		pathfinding.VehicleRailTraverse, pathfinding.VehicleSwim, pathfinding.VehicleFly3D,
+		pathfinding.MineThrough, pathfinding.MineDown, pathfinding.MineDownDiagonal,
+		pathfinding.MineNeighborFloor, pathfinding.MineUpDiagonal, pathfinding.MineNeighborRoof,
+	}
+
+	seen := make(map[pathfinding.MovementType]bool, len(allKinds))
+	for _, kind := range allKinds {
+		seen[kind] = true
+		want := climbKinds[kind]
+		if got := isClimbStepKind(kind); got != want {
+			t.Errorf("isClimbStepKind(%v) = %v, want %v", kind, got, want)
+		}
+	}
+	for kind := range climbKinds {
+		if !seen[kind] {
+			t.Errorf("climb kind %v missing from allKinds — test's own list is incomplete", kind)
+		}
+	}
 }
 
 // TestPhysicsExecutor_GetCurrentPosition tests position query

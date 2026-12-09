@@ -16,6 +16,24 @@ type MovementAgent interface {
 	// active, since a non-flying agent is definitionally not gliding.
 	IsGliding() bool
 
+	// IsSneaking reports whether the agent is currently sneaking (either
+	// commanded directly via StartSneaking/StopSneaking, or as a byproduct
+	// of MoveUpAndSneak/MoveToAndSneak/LineToAndSneak or a pathfinder step
+	// like Sneak/SneakThrough/SneakTraverse — see
+	// movement.PhysicsMovementExecutor.IsSneaking). Returns false (not just
+	// "unknown") when no movement executor is active, mirroring
+	// IsGliding's own reasoning.
+	IsSneaking() bool
+
+	// SetStandingSneak records a durable "sneak as a standing stance"
+	// intent - see models.MovementExecutor's own copy of this doc comment
+	// for why this has to be a separate flag from StartSneaking/
+	// StopSneaking's own moment-to-moment effect. Used by the startSneak/
+	// stopSneak chat commands (actions/commands.go) and
+	// rlenv.ActionStartSneak/ActionStopSneak, in place of calling
+	// StartSneaking/StopSneaking directly.
+	SetStandingSneak(enabled bool)
+
 	MoveForward(ctx context.Context, distance float64) error
 	MoveUp(ctx context.Context, distance float64) error
 	MoveUpAndSneak(ctx context.Context, distance float64) error

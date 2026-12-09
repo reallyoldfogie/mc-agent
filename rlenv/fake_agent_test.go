@@ -709,6 +709,14 @@ func (f *fakeAgent) IsGliding() bool {
 	return f.gliding
 }
 
+func (f *fakeAgent) IsSneaking() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sneaking
+}
+
+func (f *fakeAgent) SetStandingSneak(bool) {}
+
 func (f *fakeAgent) MoveForward(context.Context, float64) error    { return nil }
 func (f *fakeAgent) MoveUp(context.Context, float64) error         { return nil }
 func (f *fakeAgent) MoveUpAndSneak(context.Context, float64) error { return nil }

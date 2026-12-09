@@ -154,7 +154,15 @@ type PhysicsMovementExecutor struct {
 	running   bool
 	runningMu sync.RWMutex
 	isDead    atomic.Bool // True while the player is dead; suppresses position updates
-	stopChan  chan struct{}
+	// standingSneak is the durable "sneak as a standing stance" intent set
+	// by SetStandingSneak - see that method's own doc comment (and
+	// models.MovementExecutor.SetStandingSneak's) for why this has to be
+	// independent of movementPacketSender's own isSneaking, which
+	// StartSneaking/StopSneaking (the per-tick actuator every mode's
+	// input generator drives through applyMovementState) can legitimately
+	// flip to false for a single tick for an unrelated reason.
+	standingSneak atomic.Bool
+	stopChan      chan struct{}
 	ctx       context.Context
 	cancel    context.CancelFunc
 
@@ -972,6 +980,25 @@ func (pe *PhysicsMovementExecutor) StopSneaking() error {
 // IsSneaking returns true if the bot is currently sneaking.
 func (pe *PhysicsMovementExecutor) IsSneaking() bool {
 	return pe.movementPacketSender.IsSneaking()
+}
+
+// SetStandingSneak records a durable standing-sneak intent - see the
+// standingSneak field's own doc comment for why this is a separate flag
+// from StartSneaking/StopSneaking's own moment-to-moment effect.
+// generateNavigationInputsLocked/generateSidewaysRecoveryInputs/
+// generateIdleInputs all consult standingSneakRequested() (not
+// IsSneaking()) when deciding whether to re-assert Sneak=true, so the
+// request self-heals every tick instead of being a one-shot action that
+// any single tick's unrelated Sneak=false can silently and permanently
+// cancel.
+func (pe *PhysicsMovementExecutor) SetStandingSneak(enabled bool) {
+	pe.standingSneak.Store(enabled)
+}
+
+// standingSneakRequested reports the current standing-sneak intent set by
+// SetStandingSneak.
+func (pe *PhysicsMovementExecutor) standingSneakRequested() bool {
+	return pe.standingSneak.Load()
 }
 
 // HandleServerCorrection updates physics state from server position correction.
@@ -1877,6 +1904,27 @@ func isJumpStep(m pathfinding.MovementType) bool {
 		m == pathfinding.Jump2 || m == pathfinding.JumpToClimb || m == pathfinding.Jump2ToClimb
 }
 
+// isClimbStepKind reports whether m is one of the pathfinder's ladder/vine
+// step kinds, where GenerateInputs' own sneak decision must stay
+// authoritative and never be overridden by an externally-requested standing
+// sneak (StartSneaking/StopSneaking - see generateNavigationInputsLocked's
+// own call site below). Sneaking holds a player in place on a ladder and
+// prevents descent; the previous unconditional `OR pe.IsSneaking()` this
+// replaces got removed entirely (2026-11 commit, see the comment still
+// above GenerateInputs' call below) specifically because it fought that
+// and left agents stuck on ladders. Scoping the external request to exclude
+// just these kinds - rather than dropping it everywhere - fixes that
+// without losing the ability to sneak during ordinary navigation.
+func isClimbStepKind(m pathfinding.MovementType) bool {
+	switch m {
+	case pathfinding.Climb, pathfinding.EnterClimb, pathfinding.ExitClimb,
+		pathfinding.JumpToClimb, pathfinding.Jump2ToClimb:
+		return true
+	default:
+		return false
+	}
+}
+
 // mineStallTraceBlockState reports this bot's own CLIENT-SIDE belief
 // (same source mineTargetsCleared itself checks - pe.world/
 // pe.shapeProvider, never the live server directly) about this bot's own
@@ -2074,10 +2122,12 @@ func (pe *PhysicsMovementExecutor) generateIdleInputs() physics.Inputs {
 	// Get current position for pitch
 	pos, _, pitch, _ := pe.physicsState.GetPosition()
 
-	// Preserve explicit sneak state from StartSneaking() calls (e.g., from stabilizeSneaking)
-	// This is different from the navigation mode feedback loop issue - in idle mode,
-	// we WANT to preserve explicit sneak commands so the agent holds position.
-	shouldSneak := pe.IsSneaking()
+	// Preserve the durable standing-sneak intent (not IsSneaking() itself -
+	// see standingSneakRequested's own doc comment for why those two
+	// differ). This is different from the navigation mode feedback loop
+	// issue - in idle mode, we WANT to preserve explicit sneak commands so
+	// the agent holds position.
+	shouldSneak := pe.standingSneakRequested()
 
 	// Also auto-sneak if on a climbable block (ladder/vine) to hold position
 	if !shouldSneak {
@@ -2406,11 +2456,21 @@ func (pe *PhysicsMovementExecutor) generateNavigationInputsLocked() physics.Inpu
 	}
 
 	// Normal navigation or post-repath
-	// Let the input generator be authoritative on sneaking state.
-	// The previous OR with pe.IsSneaking() created a feedback loop where
-	// sneaking could never be disabled once enabled (e.g., from sideways recovery).
-	// This caused agents to get stuck on ladders since sneaking prevents descent.
+	// The input generator is authoritative on sneaking state for
+	// climb-related steps (ladders/vines) - the previous unconditional OR
+	// with pe.IsSneaking() created a feedback loop where sneaking could
+	// never be disabled once enabled (e.g., from sideways recovery), which
+	// caused agents to get stuck on ladders since sneaking prevents
+	// descent. For every other step kind, though, an explicitly-requested
+	// standing sneak (StartSneaking/StopSneaking - e.g. from the
+	// ActionStartSneak/ActionStopSneak RL actions or following/manager.go)
+	// is safe to honor: sneaking doesn't hold a player in place on stairs,
+	// diagonals, or any other step kind the way it does on a ladder. See
+	// isClimbStepKind's own doc comment.
 	inputs := pe.inputGen.GenerateInputs(pe.physicsState, step, 0)
+	if pe.standingSneakRequested() && !isClimbStepKind(step.Movement) {
+		inputs.Sneak = true
+	}
 
 	// Suppress a fresh jump that would otherwise fire too soon after the
 	// bot's last landing - see jumpSettleGap's own doc comment for why.
@@ -2540,10 +2600,18 @@ func (pe *PhysicsMovementExecutor) generateSidewaysRecoveryInputs(step pathfindi
 	// logged below for diagnosis; they just no longer drive the decision.
 	var sidewaysX, sidewaysZ float64
 	var chooseRight bool
-	var useSneak bool
-	if !rightHasGround || !leftHasGround {
-		useSneak = true
-	}
+	// useSneak starts from edge safety alone (its own original reasoning,
+	// unchanged) but must also honor an externally-requested standing
+	// sneak the same way generateNavigationInputsLocked's own call to
+	// GenerateInputs does - found live, 2026-12-08: without this, a bot
+	// that happened to trigger sideways recovery (e.g. hit a corner)
+	// while under ActionStartSneak/the startSneak chat command had its
+	// sneak silently and permanently cleared, with nothing afterward ever
+	// setting it back to true, since this was the one path in the
+	// executor that computed a fresh Sneak value instead of either
+	// consulting or deferring to standingSneakRequested(). Same
+	// isClimbStepKind exclusion as the main path, for the same reason.
+	useSneak := !rightHasGround || !leftHasGround || (pe.standingSneakRequested() && !isClimbStepKind(step.Movement))
 
 	if rightHasGround && !leftHasGround {
 		chooseRight = true
@@ -2624,7 +2692,7 @@ func (pe *PhysicsMovementExecutor) generateSidewaysRecoveryInputs(step pathfindi
 		Pitch:     pitch,
 		Jump:      false, // Could add jump for step-up situations
 		Sprint:    false,
-		Sneak:     useSneak, // Only sneak for edge safety, don't preserve previous state
+		Sneak:     useSneak, // edge safety, or an external standing-sneak request (see useSneak's own comment above)
 	}
 }
 

@@ -14,6 +14,21 @@ type MovementExecutor interface {
 	StopSneaking() error
 	IsSneaking() bool
 
+	// SetStandingSneak records a durable "sneak as a standing stance"
+	// intent, independent of StartSneaking/StopSneaking's own moment-to-
+	// moment effect: those are also the per-tick actuator every mode's
+	// input generator drives IsSneaking() through (navigation,
+	// sideways-recovery, idle), so a single tick where any of them
+	// legitimately needs Sneak=false for its own unrelated reason (e.g. a
+	// climb step, or sideways recovery with solid ground on both sides)
+	// would otherwise silently and permanently cancel an external standing
+	// request stored in that same flag - found live, 2026-12-08, chasing
+	// exactly this symptom. Generators consult this instead of
+	// IsSneaking() when deciding whether to re-assert Sneak=true, so the
+	// request self-heals every tick rather than needing every current and
+	// future generator individually patched to preserve it.
+	SetStandingSneak(enabled bool)
+
 	SetVelocity(x, y, z float64) error
 
 	// GetVelocity returns the executor's current velocity. Used by callers

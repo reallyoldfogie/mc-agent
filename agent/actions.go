@@ -318,6 +318,15 @@ func (a *agent) StopSneaking() error {
 	return nil
 }
 
+// SetStandingSneak records a durable standing-sneak intent - see
+// models.MovementExecutor.SetStandingSneak's own doc comment. A no-op if
+// no movement executor is active.
+func (a *agent) SetStandingSneak(enabled bool) {
+	if a.moveExec != nil {
+		a.moveExec.SetStandingSneak(enabled)
+	}
+}
+
 // StartSneaking starts sneaking.
 func (a *agent) StartSneaking() error {
 	if a.moveExec != nil {

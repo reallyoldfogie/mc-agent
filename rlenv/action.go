@@ -321,8 +321,27 @@ const (
 	// is currently held (docs/plans/PILLAR_JUMP_PLAN.md's Option B).
 	ActionPillarUp
 
+	// ActionStartSneak dispatches "startsneak" (no args) — a standalone
+	// "start sneaking and hold it" command (actions/commands.go's
+	// StartSneak, calling agent.StartSneaking()), distinct from
+	// Config.ArriveSneaking's arrival-only flourish (see ActionGoToTarget's
+	// own case above): this is a per-step strategy choice, not a byproduct
+	// of movement. Always legal — sneaking is a basic player action with
+	// no mount/vehicle/target precondition, the same reasoning
+	// ActionWait/ActionGoToTarget's own always-legal status already uses.
+	// Structurally always available like ActionWait; whether it's ever
+	// rewarding to choose is entirely a function of whatever task composes
+	// it in (e.g. a future avoidance kind), not this action itself.
+	ActionStartSneak
+	// ActionStopSneak dispatches "stopsneak" (no args) — the existing,
+	// already-registered StopSneak command (actions/commands.go), now
+	// reachable as a per-step RL action rather than only a chat command or
+	// MoveToAndSneak's own implicit follow-up. Always legal, mirroring
+	// ActionStartSneak's own reasoning.
+	ActionStopSneak
+
 	// NumActions is this environment's ActionSpace().
-	NumActions = int(ActionPillarUp) + 1
+	NumActions = int(ActionStopSneak) + 1
 )
 
 // actionNames is ActionName's lookup table, colocated with the const block
@@ -362,6 +381,8 @@ var actionNames = map[rl.Action]string{
 	ActionMineRemembered:          "mine_remembered",
 	ActionFetchRemembered:         "fetch_remembered",
 	ActionPillarUp:                "pillar_up",
+	ActionStartSneak:              "start_sneak",
+	ActionStopSneak:               "stop_sneak",
 }
 
 // ActionName is the stable, short label for action (e.g. for a Prometheus
@@ -413,6 +434,8 @@ const (
 	mineRememberedActionName          = "mineremembered"
 	fetchRememberedActionName         = "fetchremembered"
 	pillarUpActionName                = "pillarup"
+	startSneakActionName              = "startsneak"
+	stopSneakActionName               = "stopsneak"
 )
 
 // actionDispatch describes what Step should send through the
@@ -620,6 +643,16 @@ func (e *Environment) resolveDispatch(action rl.Action) (dispatch actionDispatch
 			return actionDispatch{}, false, nil
 		}
 		return actionDispatch{name: pillarUpActionName, args: []string{e.cfg.PillarUpTargetItem}}, true, nil
+	case ActionStartSneak:
+		if !e.actionLegal(ActionStartSneak) {
+			return actionDispatch{}, false, nil
+		}
+		return actionDispatch{name: startSneakActionName, args: nil}, true, nil
+	case ActionStopSneak:
+		if !e.actionLegal(ActionStopSneak) {
+			return actionDispatch{}, false, nil
+		}
+		return actionDispatch{name: stopSneakActionName, args: nil}, true, nil
 	default:
 		return actionDispatch{}, false, fmt.Errorf("rlenv: action %d out of range [0, %d)", action, NumActions)
 	}
@@ -638,7 +671,7 @@ func (e *Environment) resolveDispatch(action rl.Action) (dispatch actionDispatch
 // one action only.
 func (e *Environment) actionLegal(action rl.Action) bool {
 	switch action {
-	case ActionWait:
+	case ActionWait, ActionStartSneak, ActionStopSneak:
 		return true
 	case ActionGoToTarget:
 		if !e.goToTargetActive() {
