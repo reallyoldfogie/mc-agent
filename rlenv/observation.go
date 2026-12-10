@@ -524,15 +524,42 @@ import (
 //	index 108: avoidHeardWardenKnown — 1.0 if a Warden sound has ever been
 //	          heard this connection, 0.0 otherwise.
 //
+//	index 109: lodestoneKnown — 1.0 if a currently held or offhand compass
+//	          is bound to a lodestone (LiveAgent.GetHeldLodestoneTarget),
+//	          0.0 otherwise (including "no compass held at all" and "an
+//	          ordinary, unbound compass" — both leave known false the same
+//	          way the component's own absence does; see
+//	          agent.GetHeldLodestoneTarget's own doc comment,
+//	          docs/plans/27-stealth-avoidance-task-kind.md gap 4, local to
+//	          mc-rsi-trainer and untracked). Deliberately not gated on any
+//	          task kind — a bound compass is observable state regardless
+//	          of what the current episode's task is, the same way
+//	          avoidHeardWardenKnown isn't gated on AvoidTargetMobType.
+//	index 110: lodestoneSameDimension — 1.0 if index 109 is 1.0 and the
+//	          bound target's dimension matches the bot's own current
+//	          dimension (LiveAgent.GetDimension), 0.0 otherwise (including
+//	          whenever index 109 is 0). A target in another dimension is
+//	          real, known state — "my compass IS bound, just not to here"
+//	          — distinct from not being bound at all, so this is its own
+//	          bit rather than being folded into lodestoneKnown.
+//	index 111: lodestoneDx — the bound target's X minus current X
+//	          (blocks); 0 unless both index 109 and index 110 are 1.0 (a
+//	          cross-dimension delta is meaningless and must not be misread
+//	          as "the target is exactly here" — same zero-is-the-zero-
+//	          value convention as mineDx/avoidHeardWardenDx above).
+//	index 112: lodestoneDy — same, Y.
+//	index 113: lodestoneDz — same, Z.
+//
 // Indices 97-101 are new relative to the 97-length observation every
 // policy checkpointed before Phase B was trained against; indices 102-108
-// are new again relative to that 102-length observation, for Phase B2 —
-// no exception from this length's own rule, and additionally zero for
-// every existing config even after upgrading, since
-// Config.AvoidTargetMobType defaults to empty (indices 102-103) and no
-// Warden sound is heard unless one is actually, really heard (104-108,
-// which don't depend on AvoidTargetMobType at all).
-const observationSize = 109
+// are new again relative to that 102-length observation, for Phase B2;
+// indices 109-113 are new again relative to that 109-length observation,
+// for gap 4's compass/lodestone support — no exception from this length's
+// own rule, and additionally zero for every existing config even after
+// upgrading, since none of 109-113 depend on any Config field at all —
+// they read whatever's actually held, same as avoidHeardWarden* above,
+// and stay zero unless a real bound compass is actually held.
+const observationSize = 114
 
 // NormalizedObservation's scales (Config.NormalizeObservation): every feature
 // divided by the largest magnitude it normally takes, so they all land near
@@ -563,7 +590,7 @@ const (
 // 14-16). yaw/pitch are float64 to match models.Position.GetPosition's
 // return type; every feature in Values is float32 regardless
 // (rl.Observation's contract).
-func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool, avoidX, avoidY, avoidZ float64, avoidVisible, avoidActive bool, wardenAnger int32, wardenRoaring, wardenApplicable bool, heardWardenX, heardWardenY, heardWardenZ, heardWardenAgeSeconds float64, heardWardenKnown bool) rl.Observation {
+func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool, avoidX, avoidY, avoidZ float64, avoidVisible, avoidActive bool, wardenAnger int32, wardenRoaring, wardenApplicable bool, heardWardenX, heardWardenY, heardWardenZ, heardWardenAgeSeconds float64, heardWardenKnown bool, lodestoneX, lodestoneY, lodestoneZ float64, lodestoneSameDimension, lodestoneKnownIn bool) rl.Observation {
 	known := float32(0)
 	if healthKnown {
 		known = 1
@@ -631,6 +658,22 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 		heardWardenDx, heardWardenDy, heardWardenDz = float32(heardWardenX-x), float32(heardWardenY-y), float32(heardWardenZ-z)
 		heardWardenAge = float32(math.Min(heardWardenAgeSeconds, wardenHeardAgeCapSeconds))
 		heardWardenKnownFlag = 1
+	}
+	// lodestoneDx/Dy/Dz/lodestoneKnownFlag/lodestoneSameDimensionFlag: a
+	// currently held/offhand bound compass's target (docs/plans/
+	// 27-stealth-avoidance-task-kind.md gap 4, local to mc-rsi-trainer and
+	// untracked), computed fresh from the bot's current x/y/z each call.
+	// Unlike heardWardenDx/Dy/Dz above, cross-dimension deltas are
+	// genuinely meaningless (not just stale) - gated on
+	// lodestoneSameDimension too, not just lodestoneKnownIn, so a
+	// cross-dimension bound target never reads as "exactly here."
+	lodestoneDx, lodestoneDy, lodestoneDz, lodestoneKnownFlag, lodestoneSameDimensionFlag := float32(0), float32(0), float32(0), float32(0), float32(0)
+	if lodestoneKnownIn {
+		lodestoneKnownFlag = 1
+		if lodestoneSameDimension {
+			lodestoneSameDimensionFlag = 1
+			lodestoneDx, lodestoneDy, lodestoneDz = float32(lodestoneX-x), float32(lodestoneY-y), float32(lodestoneZ-z)
+		}
 	}
 	creeperDx, creeperDy, creeperDz, creeperVisibleFlag := float32(0), float32(0), float32(0), float32(0)
 	if creeperVisible {
@@ -772,6 +815,11 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 				heardWardenDz / obsDistanceScale,
 				heardWardenAge / wardenHeardAgeCapSeconds,
 				heardWardenKnownFlag,
+				lodestoneKnownFlag,
+				lodestoneSameDimensionFlag,
+				lodestoneDx / obsDistanceScale,
+				lodestoneDy / obsDistanceScale,
+				lodestoneDz / obsDistanceScale,
 			},
 		}
 	}
@@ -886,6 +934,11 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 			heardWardenDz,
 			heardWardenAge,
 			heardWardenKnownFlag,
+			lodestoneKnownFlag,
+			lodestoneSameDimensionFlag,
+			lodestoneDx,
+			lodestoneDy,
+			lodestoneDz,
 		},
 	}
 }

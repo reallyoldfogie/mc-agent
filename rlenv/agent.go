@@ -113,4 +113,14 @@ type LiveAgent interface {
 	// connection. Not gated on avoidVisible or on AvoidTargetMobType at
 	// all - hearing doesn't require seeing or even targeting a Warden.
 	GetLastHeardWardenSound() (x, y, z, secondsAgo float64, known bool)
+
+	// GetHeldLodestoneTarget reports the GlobalPos a currently held or
+	// offhand compass is bound to, if any - see
+	// agent.GetHeldLodestoneTarget's own doc comment (docs/plans/
+	// 27-stealth-avoidance-task-kind.md gap 4, local to mc-rsi-trainer and
+	// untracked). Not gated on any task kind or config at all - a bound
+	// compass is observable state regardless of what the current episode
+	// is doing, the same way GetLastHeardWardenSound isn't gated on
+	// AvoidTargetMobType.
+	GetHeldLodestoneTarget() (dimension string, x, y, z int64, tracked, known bool)
 }

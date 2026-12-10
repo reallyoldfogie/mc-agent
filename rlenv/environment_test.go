@@ -77,13 +77,14 @@ func TestObservationSizeAndActionSpace(t *testing.T) {
 	// A; 97-101 are avoidDx/Dy/Dz/avoidVisible/goalAvoidActive, added by
 	// that same plan's Phase B; 102-108 are
 	// avoidWardenAngerNorm/avoidWardenRoaring/avoidHeardWardenDx/Dy/Dz/
-	// Age/Known, added by that same plan's Phase B2 — see observation.go's
-	// own doc comment on observationSize for the full layout. This exact
-	// value is also what makes cmd/rl-train's EnvironmentID
-	// ("mc-agent-rlenv:actions=%d:obs=%d") automatically reject an old
-	// checkpoint trained against a shorter observation.
-	if got := env.ObservationSize(); got != 109 {
-		t.Fatalf("ObservationSize() = %d, want 109", got)
+	// Age/Known, added by that same plan's Phase B2; 109-113 are
+	// lodestoneKnown/SameDimension/Dx/Dy/Dz, added by that same plan's
+	// gap 4 — see observation.go's own doc comment on observationSize for
+	// the full layout. This exact value is also what makes cmd/rl-train's
+	// EnvironmentID ("mc-agent-rlenv:actions=%d:obs=%d") automatically
+	// reject an old checkpoint trained against a shorter observation.
+	if got := env.ObservationSize(); got != 114 {
+		t.Fatalf("ObservationSize() = %d, want 114", got)
 	}
 	if got := env.ActionSpace(); got != rlenv.NumActions {
 		t.Fatalf("ActionSpace() = %d, want %d", got, rlenv.NumActions)
@@ -4748,5 +4749,119 @@ func TestStepHeardWardenSoundAgeIsCappedWhenNormalized(t *testing.T) {
 	}
 	if got := result.Observation.Values[108]; got != 1 {
 		t.Fatalf("avoidHeardWardenKnown = %v, want 1", got)
+	}
+}
+
+// TestStepLodestoneTargetNeverBoundObservationIsZeroed covers indices
+// 109-113 (docs/plans/27-stealth-avoidance-task-kind.md gap 4, local to
+// mc-rsi-trainer and untracked) when no compass has ever been bound -
+// the same "zero is the zero value" convention as
+// TestStepHeardWardenSoundNeverHeardObservationIsZeroed above.
+func TestStepLodestoneTargetNeverBoundObservationIsZeroed(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	for i := 109; i <= 113; i++ {
+		if got := result.Observation.Values[i]; got != 0 {
+			t.Fatalf("Values[%d] = %v, want 0 (never bound)", i, got)
+		}
+	}
+}
+
+// TestStepLodestoneTargetSameDimensionReflectedInObservation confirms the
+// feature fires independent of any task/Config field, and that dx/dy/dz
+// are computed relative to the bot's current position when the bound
+// target's dimension matches the bot's own.
+func TestStepLodestoneTargetSameDimensionReflectedInObservation(t *testing.T) {
+	agent := newFakeAgent(1, 2, 3)
+	agent.dimensionName = "minecraft:overworld"
+	agent.dimensionInitialized = true
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	agent.setLodestoneTarget("minecraft:overworld", 11, 12, 13, true)
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[109]; got != 1 {
+		t.Fatalf("lodestoneKnown = %v, want 1", got)
+	}
+	if got := result.Observation.Values[110]; got != 1 {
+		t.Fatalf("lodestoneSameDimension = %v, want 1", got)
+	}
+	if got := result.Observation.Values[111]; got != 10 {
+		t.Fatalf("lodestoneDx = %v, want 10", got)
+	}
+	if got := result.Observation.Values[112]; got != 10 {
+		t.Fatalf("lodestoneDy = %v, want 10", got)
+	}
+	if got := result.Observation.Values[113]; got != 10 {
+		t.Fatalf("lodestoneDz = %v, want 10", got)
+	}
+}
+
+// TestStepLodestoneTargetDifferentDimensionZeroesDeltasButStaysKnown
+// confirms a cross-dimension bound target reports known=true (it IS
+// bound, just not to here) while zeroing the now-meaningless dx/dy/dz -
+// the two bits (known, sameDimension) are deliberately independent, not
+// collapsed into one.
+func TestStepLodestoneTargetDifferentDimensionZeroesDeltasButStaysKnown(t *testing.T) {
+	agent := newFakeAgent(1, 2, 3)
+	agent.dimensionName = "minecraft:overworld"
+	agent.dimensionInitialized = true
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	agent.setLodestoneTarget("minecraft:the_nether", 11, 12, 13, true)
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[109]; got != 1 {
+		t.Fatalf("lodestoneKnown = %v, want 1 (bound, just not here)", got)
+	}
+	if got := result.Observation.Values[110]; got != 0 {
+		t.Fatalf("lodestoneSameDimension = %v, want 0", got)
+	}
+	for i := 111; i <= 113; i++ {
+		if got := result.Observation.Values[i]; got != 0 {
+			t.Fatalf("Values[%d] = %v, want 0 (cross-dimension delta is meaningless)", i, got)
+		}
+	}
+}
+
+// TestStepLodestoneTargetDxIsScaledWhenNormalized confirms the
+// normalize=true path divides dx/dy/dz by obsDistanceScale, the same
+// convention every other Dx/Dy/Dz feature (mineDx, avoidDx, ...) follows.
+func TestStepLodestoneTargetDxIsScaledWhenNormalized(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.dimensionName = "minecraft:overworld"
+	agent.dimensionInitialized = true
+	cfg := testConfig()
+	cfg.NormalizeObservation = true
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	agent.setLodestoneTarget("minecraft:overworld", 16, 0, 0, true)
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[111]; got != 1 {
+		t.Fatalf("lodestoneDx (normalized) = %v, want 1 (16 / obsDistanceScale)", got)
 	}
 }

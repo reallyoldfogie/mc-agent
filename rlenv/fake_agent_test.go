@@ -313,6 +313,17 @@ type fakeAgent struct {
 	heardWardenAge   float64
 	heardWardenKnown bool
 
+	// Simulated bound-compass "fix" for GetHeldLodestoneTarget
+	// (docs/plans/27-stealth-avoidance-task-kind.md gap 4, local to
+	// mc-rsi-trainer and untracked) - one-time GlobalPos state, same
+	// shape as the heardWarden fields above, not keyed by entity ID.
+	lodestoneDimension string
+	lodestoneX         int64
+	lodestoneY         int64
+	lodestoneZ         int64
+	lodestoneTracked   bool
+	lodestoneKnown     bool
+
 	// Standalone Place simulation (docs/plans/RL_ACTION_SPACE_EXPANSION_III.md
 	// item 2): a single target item, placeTargetName, with held count
 	// placeHeldCount — PlaceHeldBlock decrements it by one on a successful
@@ -698,6 +709,17 @@ func (f *fakeAgent) setHeardWardenSound(x, y, z, secondsAgo float64) {
 	f.heardWardenX, f.heardWardenY, f.heardWardenZ = x, y, z
 	f.heardWardenAge = secondsAgo
 	f.heardWardenKnown = true
+	f.mu.Unlock()
+}
+
+// setLodestoneTarget simulates a currently held/offhand compass bound to
+// the given GlobalPos.
+func (f *fakeAgent) setLodestoneTarget(dimension string, x, y, z int64, tracked bool) {
+	f.mu.Lock()
+	f.lodestoneDimension = dimension
+	f.lodestoneX, f.lodestoneY, f.lodestoneZ = x, y, z
+	f.lodestoneTracked = tracked
+	f.lodestoneKnown = true
 	f.mu.Unlock()
 }
 
@@ -1110,6 +1132,18 @@ func (f *fakeAgent) GetLastHeardWardenSound() (x, y, z, secondsAgo float64, know
 		return 0, 0, 0, 0, false
 	}
 	return f.heardWardenX, f.heardWardenY, f.heardWardenZ, f.heardWardenAge, true
+}
+
+// GetHeldLodestoneTarget reports the simulated bound-compass "fix" —
+// known=false if setLodestoneTarget was never called, matching
+// agent.GetHeldLodestoneTarget's own contract.
+func (f *fakeAgent) GetHeldLodestoneTarget() (dimension string, x, y, z int64, tracked, known bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.lodestoneKnown {
+		return "", 0, 0, 0, false, false
+	}
+	return f.lodestoneDimension, f.lodestoneX, f.lodestoneY, f.lodestoneZ, f.lodestoneTracked, true
 }
 
 // GetEntityHealth reports the simulated combat target's health when
