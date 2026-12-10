@@ -136,9 +136,20 @@ type PlayHandler interface {
 	// the channel identifier and the raw, unparsed payload bytes.
 	ParseCustomPayload(p pk.Packet) (channel string, data []byte, err error)
 
-	// ParseLogin parses the ClientboundLogin packet to extract the entity ID
-	// and the player's initial game mode (SpawnInfo.Gamemode).
-	ParseLogin(p pk.Packet) (entityID int32, gameMode GameMode, err error)
+	// ParseLogin parses the ClientboundLogin packet to extract the entity
+	// ID, the player's initial game mode (SpawnInfo.Gamemode), and the
+	// player's starting dimension (SpawnInfo.Dimension/Name - the same
+	// two fields ParseRespawn's own WorldState carries, see that method's
+	// doc comment). Login's own SpawnInfo always carries real dimension
+	// data (it's not optional the way a later Respawn is); a caller that
+	// discarded it would leave the bot's own GetDimension() reporting
+	// "unknown" for an entire connection until its first subsequent
+	// dimension change, which for most sessions never happens at all -
+	// found live via docs/plans/27-stealth-avoidance-task-kind.md gap 4
+	// (local to mc-rsi-trainer and untracked), whose own
+	// lodestoneSameDimension observation feature depends on this being
+	// known from spawn, not only after a portal use.
+	ParseLogin(p pk.Packet) (entityID int32, gameMode GameMode, dimensionTypeID int32, dimensionName string, err error)
 
 	// ParseRespawn parses the ClientboundRespawn packet, sent whenever the
 	// local player's dimension changes (nether/end portal use, the end's

@@ -13,9 +13,11 @@ func TestPlayHandler_ParseLogin_ExtractsGameMode(t *testing.T) {
 	pkt.EntityId = pk.Int(42)
 	pkt.WorldNames.Set([]pk.String{})
 	pkt.WorldState.Gamemode.Value = "creative"
+	pkt.WorldState.Dimension = pk.VarInt(2)
+	pkt.WorldState.Name = pk.String("minecraft:the_end")
 
 	handler := &playHandler{}
-	entityID, gameMode, err := handler.ParseLogin(pkt.Marshal())
+	entityID, gameMode, dimensionTypeID, dimensionName, err := handler.ParseLogin(pkt.Marshal())
 	if err != nil {
 		t.Fatalf("ParseLogin failed: %v", err)
 	}
@@ -24,6 +26,12 @@ func TestPlayHandler_ParseLogin_ExtractsGameMode(t *testing.T) {
 	}
 	if gameMode != agent_models.GameModeCreative {
 		t.Errorf("expected GameModeCreative, got %v", gameMode)
+	}
+	if dimensionTypeID != 2 {
+		t.Errorf("expected dimensionTypeID 2, got %d", dimensionTypeID)
+	}
+	if dimensionName != "minecraft:the_end" {
+		t.Errorf("expected dimensionName minecraft:the_end, got %q", dimensionName)
 	}
 }
 
@@ -34,7 +42,7 @@ func TestPlayHandler_ParseLogin_DefaultsToSurvival(t *testing.T) {
 	pkt.WorldState.Gamemode.Value = "survival"
 
 	handler := &playHandler{}
-	_, gameMode, err := handler.ParseLogin(pkt.Marshal())
+	_, gameMode, _, _, err := handler.ParseLogin(pkt.Marshal())
 	if err != nil {
 		t.Fatalf("ParseLogin failed: %v", err)
 	}

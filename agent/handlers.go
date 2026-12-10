@@ -2176,13 +2176,14 @@ func (a *agent) onLogin(p pk.Packet) error {
 		return fmt.Errorf("missing version handler")
 	}
 
-	entityID, gameMode, err := a.versionHandler.Play().ParseLogin(p)
+	entityID, gameMode, dimensionTypeID, dimensionName, err := a.versionHandler.Play().ParseLogin(p)
 	if err != nil {
 		return err
 	}
 
 	a.setEntityID(entityID)
 	a.setGameMode(gameMode)
+	a.setDimension(dimensionTypeID, dimensionName)
 	if a.rec != nil {
 		// Set selfId to -1 to match ReplayMod's standard behavior.
 		// This indicates no special camera entity - all players render normally.

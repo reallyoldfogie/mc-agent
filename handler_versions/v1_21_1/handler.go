@@ -215,12 +215,12 @@ func (p *playHandler) ParseCustomPayload(pkt pk.Packet) (channel string, data []
 
 // ParseLogin parses the ClientboundLogin packet to extract the entity ID
 // and initial game mode.
-func (p *playHandler) ParseLogin(pkt pk.Packet) (entityID int32, gameMode agent_models.GameMode, err error) {
+func (p *playHandler) ParseLogin(pkt pk.Packet) (entityID int32, gameMode agent_models.GameMode, dimensionTypeID int32, dimensionName string, err error) {
 	login := cb.NewLogin()
 	if err = login.Scan(pkt); err != nil {
-		return 0, agent_models.GameModeSurvival, common.ErrPacketParse{PacketName: "Login", Cause: err}
+		return 0, agent_models.GameModeSurvival, 0, "", common.ErrPacketParse{PacketName: "Login", Cause: err}
 	}
-	return int32(login.EntityId), agent_models.ParseGameModeString(login.WorldState.Gamemode.Value), nil
+	return int32(login.EntityId), agent_models.ParseGameModeString(login.WorldState.Gamemode.Value), int32(login.WorldState.Dimension), string(login.WorldState.Name), nil
 }
 
 // ParseRespawn parses the ClientboundRespawn packet to extract the
