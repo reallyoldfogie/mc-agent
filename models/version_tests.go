@@ -13,7 +13,17 @@ type VersionTest struct {
 // default to minimal set of versions for faster testing.  Set TEST_ALL_VERSIONS=1 to test all versions.
 var StandardVersionTests = minimalStandardVersionTests
 
-// full set of versions for comprehensive testing. Add new versions here.
+// FullStandardVersionTests is the full set of versions mc-agent supports,
+// for comprehensive testing. Add new versions here - this is also the
+// list agent's component-table coverage check (agent/version_coverage_test.go)
+// walks to confirm mc-bot-go's slot-component ID table
+// (mcscreen.IsKnownSlotComponentVersion) has a real entry for every
+// version added here, not a silent fallback (see docs/
+// ADDING_NEW_VERSION.md's own note on this, and
+// docs/bugs/mc-bot-go-post-hash-component-table-drift.md, git-ignored,
+// for the live bug this exists to catch next time).
+var FullStandardVersionTests = fullStandardVersionTests
+
 var fullStandardVersionTests = []VersionTest{
 	{
 		Name:      "1.21.1",

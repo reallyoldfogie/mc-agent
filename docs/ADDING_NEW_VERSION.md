@@ -12,6 +12,27 @@ Before adding a new version, ensure:
 
 **Version Format:** Both legacy (1.X.X) and modern (YY.X.Z) formats are supported. See `scripts/VERSION_FORMATS.md` for details.
 
+**Cross-repo: mc-bot-go's slot-component ID table.** Minecraft's own slot
+component registration order (what assigns each component like
+`lodestone_tracker` its numeric protocol ID) changes often enough between
+versions that it has to be tracked per-version, not assumed stable. That
+table lives in a separate module, `mc-bot-go`'s `bot/screen/hashops.go`
+(`componentTablesByVersion`), not in this repo - so adding a new version
+here does **not** automatically give it a real entry there. If it's
+missing, nothing fails loudly on its own: lookups just silently fall back
+to a default table (1.21.5's), decoding the wrong component names/IDs for
+anything that drifted (this happened for real with 1.21.11 - see
+`docs/bugs/mc-bot-go-post-hash-component-table-drift.md`, git-ignored,
+local to this repo). `agent/version_coverage_test.go`'s
+`TestEveryStandardVersionHasAKnownSlotComponentTable` catches this for
+you - it fails for any version in `models.FullStandardVersionTests`
+mc-bot-go doesn't recognize - but only once you've also added the new
+version to that list (step 4 below) and bumped mc-agent's `mc-bot-go` pin
+to a version that includes the new table entry. **When adding a new
+version, add the matching entry to mc-bot-go's `componentTablesByVersion`
+too, in the same change if you can** (same repo/PR convenience aside, it's
+a one-line map entry: `newComponentTable(basetypes<version>.SlotComponentTypeMappings)`).
+
 **Note on Shared Protocol Versions:**
 Some Minecraft versions share the same protocol version number. For example:
 - 1.21.7 and 1.21.8 both use protocol 772
@@ -272,7 +293,36 @@ import (
 )
 ```
 
-### 6. Build and Test
+### 6. Add the version to models.FullStandardVersionTests
+
+In `models/version_tests.go`, add an entry for the new version to
+`fullStandardVersionTests` (and to `minimalStandardVersionTests` too, if
+this version should be in the fast default set). This is also the list
+`TestEveryStandardVersionHasAKnownSlotComponentTable` (step 7 below)
+checks against.
+
+### 7. Update mc-bot-go's slot-component ID table
+
+**Separate module, easy to forget - see the "Cross-repo" note under
+Prerequisites above.** In `mc-bot-go`'s `bot/screen/hashops.go`, add the
+new version to `componentTablesByVersion`:
+
+```go
+basetypes1XXY "github.com/reallyoldfogie/mc-protocol-go/data/1.XX.Y/basetypes"
+// ...
+var componentTablesByVersion = map[string]componentTable{
+    // ... existing entries ...
+    "1.XX.Y": newComponentTable(basetypes1XXY.SlotComponentTypeMappings),
+}
+```
+
+Then in mc-agent, bump the `mc-bot-go` pin (`go get
+github.com/reallyoldfogie/mc-bot-go@vX.Y.Z`) and run `go test
+./agent/... -run TestEveryStandardVersionHasAKnownSlotComponentTable` -
+it should pass now that mc-bot-go has a real table for the new version
+instead of silently falling back to the default (1.21.5) one.
+
+### 8. Build and Test
 
 ```bash
 # Build to check for compilation errors
@@ -283,6 +333,9 @@ go build ./...
 
 # Run version tests
 go test ./versions/... -v
+
+# Confirm mc-bot-go's slot-component table covers the new version
+go test ./agent/... -run TestEveryStandardVersionHasAKnownSlotComponentTable -v
 ```
 
 ## Handling Protocol Changes
