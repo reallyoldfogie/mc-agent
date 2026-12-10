@@ -143,6 +143,31 @@ func (a *agent) GetMountedEntityType(entityID int32) (int32, bool) {
 	return entity.EntityType, true
 }
 
+// localEntityTypeName resolves an entity type ID to its registry name with
+// the "minecraft:" namespace prefix stripped - the same registry lookup
+// IsMountedEntityBoat and its siblings below already perform inline.
+// Returns ok=false if the registry isn't ready yet or the ID is unknown.
+func (a *agent) localEntityTypeName(entityTypeID int32) (name string, ok bool) {
+	a.regMu.RLock()
+	defer a.regMu.RUnlock()
+
+	entityTypeReg := a.registries[RegistryID("minecraft:entity_type")]
+	if entityTypeReg == nil || !entityTypeReg.IsReady() {
+		return "", false
+	}
+
+	entityTypeName, found := entityTypeReg.GetNameByID(entityTypeID)
+	if !found {
+		return "", false
+	}
+
+	localName := entityTypeName
+	if idx := strings.IndexByte(localName, ':'); idx >= 0 {
+		localName = localName[idx+1:]
+	}
+	return localName, true
+}
+
 // IsMountedEntityBoat checks if a mounted entity is a boat or raft by type ID.
 // Returns true if the entity type's local name (after the namespace prefix)
 // ends with "_boat" or "_raft" — e.g. oak_boat, oak_chest_boat, bamboo_raft,

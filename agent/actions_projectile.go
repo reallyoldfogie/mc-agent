@@ -199,13 +199,17 @@ func (a *agent) FireBowWithPitch(ctx context.Context, pitch, yaw float64, callba
 		return nil, fmt.Errorf("send use item: %w", err)
 	}
 
-	// Hold for maximum duration to get full power
+	// Hold for maximum duration to get full power. A real vanilla client
+	// sends nothing while the bow is charging - the server ticks the
+	// charge duration itself from the UseItem packet above - and sends
+	// exactly one PlayerAction (status 5, RELEASE_USE_ITEM) on release.
+	// This used to send a PlayerAction with status 0 (START_DESTROY_BLOCK,
+	// the real block-dig packet, not a bow-specific "keep charging" ping -
+	// there is no such thing) on every iteration of the hold, which is not
+	// anything a real client does during a charge and does not match
+	// vanilla's own targeting/firing mechanics.
 	go func() {
-		iterations := getBowHoldIterations()
-		for i := 0; i < iterations; i++ {
-			_ = actions.SendPlayerAction(conn, 0, 0, 0, 0, 0, a.getNextSequence())
-			time.Sleep(maxBowHoldDuration / time.Duration(iterations))
-		}
+		time.Sleep(maxBowHoldDuration)
 		_ = actions.SendPlayerAction(conn, 5, 0, 0, 0, 0, a.getNextSequence())
 	}()
 
@@ -244,13 +248,11 @@ func (a *agent) FireBow(ctx context.Context) error {
 		return fmt.Errorf("send use item: %w", err)
 	}
 
-	// Hold for some ticks, then shoot
+	// Hold for some ticks, then shoot - see FireBowAt's own comment on
+	// this same pattern for why there is no per-iteration packet here.
 	go func() {
 		iterations, sleep := getBowHoldIterations(), getBowHoldSleep()
-		for i := 0; i < iterations; i++ {
-			_ = actions.SendPlayerAction(conn, 0, 0, 0, 0, 0, a.getNextSequence())
-			time.Sleep(sleep)
-		}
+		time.Sleep(sleep * time.Duration(iterations))
 		_ = actions.SendPlayerAction(conn, 5, 0, 0, 0, 0, a.getNextSequence())
 	}()
 

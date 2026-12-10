@@ -1329,7 +1329,7 @@ func (a *agent) onRemoveEntities(p pk.Packet) error {
 	// Clean up entity registry
 	if a.entityRegistry != nil {
 		a.entityRegistry.RemoveEntities(entityIDs)
-		a.logf("[onRemoveEntities] Cleaned up %d entities from metadata handler registry", len(entityIDs))
+		a.logf("[onRemoveEntities] Cleaned up %d entities from metadata handler registry: %v", len(entityIDs), entityIDs)
 	}
 
 	return nil

@@ -217,6 +217,14 @@ func EntityDimensionsFor(entityType EntityType) EntityDimensions {
 	case EntityTypeSpider:
 		return EntityDimensions{Width: 1.4, Height: 0.9}
 
+	// Warden (0.9 wide x 2.9 tall) - confirmed against decompiled
+	// net/minecraft/entity/EntityType.java's own registration
+	// (dimensions(0.9F, 2.9F)), not the wiki estimate this file's other
+	// entries otherwise cite. Previously fell through to the player-sized
+	// default below, understating both width and height.
+	case EntityTypeWarden:
+		return EntityDimensions{Width: 0.9, Height: 2.9}
+
 	// Default: use standard player dimensions for unknown/unhandled types
 	default:
 		return EntityDimensions{Width: PlayerWidth, Height: PlayerHeight}

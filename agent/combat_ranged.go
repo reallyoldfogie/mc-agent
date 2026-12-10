@@ -31,9 +31,15 @@ func (a *agent) executeRangedAttackAt(ctx context.Context, targetID int32, weapo
 	if !initialized {
 		return fmt.Errorf("ranged attack: agent position not initialized")
 	}
-	dx, dy, dz := target.X-position.X, target.Y-position.Y, target.Z-position.Z
+	// Aim at the target's vertical center of mass, not its tracked
+	// position - that position is the entity's feet (bounding-box bottom,
+	// matching the server's own Pos NBT), so aiming at it directly spends
+	// the projectile's entire vertical margin on one side of the target
+	// (any shortfall undershoots the whole body) instead of centering it.
+	centerY := target.Y + a.entityDimensionsFor(target.EntityType).Height/2
+	dx, dy, dz := target.X-position.X, centerY-position.Y, target.Z-position.Z
 	request, err := rangedRequestForTarget(combat.Target{
-		EntityID: targetID, X: target.X, Y: target.Y, Z: target.Z,
+		EntityID: targetID, X: target.X, Y: centerY, Z: target.Z,
 		VelocityX: 0, VelocityY: 0, VelocityZ: 0,
 		Distance: math.Sqrt(dx*dx + dy*dy + dz*dz),
 	}, weapon)
@@ -96,6 +102,20 @@ func (a *agent) ExecuteRangedAttack(ctx context.Context, request combat.RangedAt
 		return fmt.Errorf("ranged attack: unsupported projectile %s", projectile)
 	}
 	return nil
+}
+
+// entityDimensionsFor resolves a tracked entity's type ID to its collision
+// box dimensions via models.EntityDimensionsFor, falling back to the
+// player-sized default (same fallback EntityDimensionsFor itself uses for
+// any unrecognized type) when the entity-type registry isn't ready yet or
+// the ID can't be resolved - callers get a usable height either way rather
+// than needing to handle a missing case themselves.
+func (a *agent) entityDimensionsFor(entityTypeID int32) models.EntityDimensions {
+	localName, ok := a.localEntityTypeName(entityTypeID)
+	if !ok {
+		return models.EntityDimensionsFor(models.EntityTypeUnknown)
+	}
+	return models.EntityDimensionsFor(models.EntityType(localName))
 }
 
 func projectileForCombatWeapon(weapon combat.ProjectileWeapon) (string, models.ProjectileType, error) {
