@@ -127,6 +127,16 @@ const (
 	// episode ends immediately on this event, same as every other task
 	// bonus/penalty here.
 	avoidFailurePenalty float32 = -10.0
+	// avoidSurvivalBonus is added once, the step a pure-survival avoid
+	// episode (Config.GoToTargetDisabled true alongside
+	// Config.AvoidTargetMobType, per that field's own doc comment) has
+	// survived Config.AvoidSurviveSteps steps without ever triggering
+	// avoidFailurePenalty (docs/plans/27-stealth-avoidance-task-kind.md's
+	// "Resolved design" section, local to mc-rsi-trainer and untracked) -
+	// symmetric in magnitude to avoidFailurePenalty, this task's own
+	// success/failure pair. The episode ends immediately on this event,
+	// same as every other task bonus/penalty here.
+	avoidSurvivalBonus float32 = 10.0
 	// placeRewardBonus is added once, the step Config.PlaceTargetItem's
 	// held inventory count is observed to decrease (placing consumes one
 	// unit) during a standalone (non-chain) placement episode — same

@@ -442,6 +442,19 @@ type Config struct {
 	// the mob at all, not the distance Φ/failure treat as safe.
 	AvoidRadius float64
 
+	// AvoidSurviveSteps is the step budget a pure-survival avoid episode
+	// (GoToTargetDisabled true alongside AvoidTargetMobType - see that
+	// field's own doc comment) must survive without ever triggering
+	// avoidFailurePenalty to succeed, earning avoidSurvivalBonus and
+	// ending the episode (docs/plans/27-stealth-avoidance-task-kind.md's
+	// "Resolved design" section, local to mc-rsi-trainer and untracked).
+	// <= 0 disables this check entirely: the episode then runs until
+	// failure or whatever else ends it (stuck timeout, disconnect, ...),
+	// exactly like before this field existed. Ignored when GoToTargetDisabled
+	// is false (the arrival-gated composed mode): success there is
+	// reaching TargetOffset, same as a plain goto episode.
+	AvoidSurviveSteps int
+
 	// CreeperGunpowderActive, if true, enables
 	// ActionKillCreeperForGunpowder — a complete, already-built encounter
 	// (agent.KillCreeperForGunpowder) that fights the nearest creeper with
@@ -1010,6 +1023,8 @@ type TaskOverride struct {
 	AvoidTargetMobType string
 	// AvoidRadius is Config.AvoidRadius for this episode.
 	AvoidRadius float64
+	// AvoidSurviveSteps is Config.AvoidSurviveSteps for this episode.
+	AvoidSurviveSteps int
 
 	// CreeperGunpowderActive is Config.CreeperGunpowderActive for this
 	// episode.

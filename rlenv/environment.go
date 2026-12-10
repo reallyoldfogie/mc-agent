@@ -467,6 +467,15 @@ type Environment struct {
 	// posed or the mob is out of range), never genuinely unknown the way
 	// health can be before the first health packet arrives.
 	prevAvoidPhi float32
+	// avoidStepsSurvived counts consecutive Steps since Reset during which
+	// a pure-survival avoid episode (Config.GoToTargetDisabled true
+	// alongside Config.AvoidTargetMobType) has not yet triggered
+	// avoidFailurePenalty - compared against Config.AvoidSurviveSteps to
+	// award avoidSurvivalBonus. Meaningless (and left at 0, never read)
+	// for any other task, including the arrival-gated composed avoid mode
+	// (GoToTargetDisabled false), whose success is reaching TargetOffset
+	// instead.
+	avoidStepsSurvived int
 
 	// creeperEntityID/creeperX/Y/Z/creeperVisible cache the last-resolved
 	// nearest visible creeper instance (see refreshCreeperTarget) — the
@@ -801,6 +810,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 		e.cfg.CombatIncludeNeutral = override.CombatIncludeNeutral
 		e.cfg.AvoidTargetMobType = override.AvoidTargetMobType
 		e.cfg.AvoidRadius = override.AvoidRadius
+		e.cfg.AvoidSurviveSteps = override.AvoidSurviveSteps
 		e.cfg.CreeperGunpowderActive = override.CreeperGunpowderActive
 		e.cfg.CreeperGunpowderRadius = override.CreeperGunpowderRadius
 		e.cfg.SpearChargeTargetMobType = override.SpearChargeTargetMobType
@@ -990,6 +1000,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 		return rl.Observation{}, err
 	}
 	e.prevAvoidPhi = avoidPhi(e.avoidDangerDistanceNow(x, y, z), avoidProfileFor(e.cfg.AvoidTargetMobType).SafeRadius)
+	e.avoidStepsSurvived = 0
 	if err := e.refreshCreeperTarget(ctx); err != nil {
 		return rl.Observation{}, err
 	}
@@ -3669,6 +3680,23 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 			reward += avoidFailurePenalty
 			done = true
 			doneReason = "avoid_failure"
+		} else if e.cfg.GoToTargetDisabled && e.cfg.AvoidSurviveSteps > 0 {
+			// Pure-survival mode's own success condition (docs/plans/
+			// 27-stealth-avoidance-task-kind.md's "Resolved design"): this
+			// else arm never runs the same step avoid_failure just fired
+			// above, so a step that both survives to the budget AND takes
+			// the disqualifying hit (same race the comment above this
+			// block already calls out) resolves as a failure, not a
+			// last-second success. The arrival-gated composed mode
+			// (GoToTargetDisabled false) never reaches here regardless of
+			// AvoidSurviveSteps - its own success is the goto arrival
+			// check elsewhere in this Step.
+			e.avoidStepsSurvived++
+			if e.avoidStepsSurvived >= e.cfg.AvoidSurviveSteps {
+				reward += avoidSurvivalBonus
+				done = true
+				doneReason = "avoid_success"
+			}
 		}
 	}
 	if err := e.refreshCreeperTarget(ctx); err != nil {

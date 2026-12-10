@@ -4469,6 +4469,129 @@ func TestStepAvoidFailureFiresForNonVisibilityGatedTargetEvenOutOfSight(t *testi
 	}
 }
 
+// Phase C tests (docs/plans/27-stealth-avoidance-task-kind.md, local to
+// mc-rsi-trainer and untracked): AvoidSurviveSteps/avoidSurvivalBonus, the
+// pure-survival mode's own success condition, symmetric to the
+// avoidFailurePenalty tests just above.
+
+func TestStepAvoidSurvivalBonusFiresAfterSurvivingTheStepBudget(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setHealth(20, 20, 20)
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:vindicator"
+	cfg.GoToTargetDisabled = true
+	cfg.AvoidSurviveSteps = 2
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step 1: %v", err)
+	}
+	if result.Done {
+		t.Fatalf("Done = true after step 1, want false (budget is 2 steps)")
+	}
+
+	result, err = env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step 2: %v", err)
+	}
+	if !result.Done {
+		t.Fatalf("Done = false after step 2, want true (survived the full budget)")
+	}
+	if got := env.DoneReason(); got != "avoid_success" {
+		t.Fatalf("DoneReason() = %q, want %q", got, "avoid_success")
+	}
+	if result.Reward <= 5 {
+		t.Fatalf("Reward = %v, want strongly positive (avoidSurvivalBonus applied)", result.Reward)
+	}
+}
+
+func TestStepAvoidSurvivalBonusDoesNotFireWhenDisabled(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setHealth(20, 20, 20)
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:vindicator"
+	cfg.GoToTargetDisabled = true
+	// AvoidSurviveSteps left at its zero value - disabled.
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	for i := 0; i < 5; i++ {
+		result, err := env.Step(context.Background(), rlenv.ActionWait)
+		if err != nil {
+			t.Fatalf("Step %d: %v", i, err)
+		}
+		if result.Done {
+			t.Fatalf("Done = true on step %d, want false (AvoidSurviveSteps disabled)", i)
+		}
+	}
+}
+
+// TestStepAvoidSurvivalBonusDoesNotFireInComposedMode: the arrival-gated
+// composed mode (GoToTargetDisabled false) has its own success condition
+// (reaching TargetOffset) - AvoidSurviveSteps must be ignored there even
+// if an operator leaves it set.
+func TestStepAvoidSurvivalBonusDoesNotFireInComposedMode(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setHealth(20, 20, 20)
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:vindicator"
+	cfg.GoToTargetDisabled = false
+	cfg.AvoidSurviveSteps = 1
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := env.DoneReason(); got == "avoid_success" {
+		t.Fatalf("DoneReason() = %q, want anything but that (composed mode succeeds via goto arrival, not survival)", got)
+	}
+	_ = result
+}
+
+// TestStepAvoidFailureWinsOverSurvivalBonusOnTheSameStep: the race this
+// mirrors is the same one the "goto" vs. "avoid_failure" comment above
+// already calls out for Φ-shaping - taking the disqualifying hit on
+// exactly the step that would have also completed the survival budget
+// must resolve as a failure, not a last-second success.
+func TestStepAvoidFailureWinsOverSurvivalBonusOnTheSameStep(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setHealth(20, 20, 20)
+	agent.setAvoidTarget("minecraft:vindicator", 9, 4, 0, 0)
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:vindicator"
+	cfg.GoToTargetDisabled = true
+	cfg.AvoidSurviveSteps = 1
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	agent.setHealth(15, 20, 20) // took damage on the same step the budget would complete
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if !result.Done {
+		t.Fatalf("Done = false, want true")
+	}
+	if got := env.DoneReason(); got != "avoid_failure" {
+		t.Fatalf("DoneReason() = %q, want %q (failure must win the race)", got, "avoid_failure")
+	}
+	if result.Reward >= -5 {
+		t.Fatalf("Reward = %v, want very negative (avoidFailurePenalty, not avoidSurvivalBonus)", result.Reward)
+	}
+}
+
 // Phase B2 tests (same plan, local to mc-rsi-trainer and untracked).
 // Indices 102-103 are avoidWardenAngerNorm/avoidWardenRoaring, gated on
 // avoidVisible AND the target resolving to a Warden; 104-108 are
