@@ -3530,6 +3530,64 @@ func TestResetGivesEnchantedToolWhenAgentSupportsIt(t *testing.T) {
 	}
 }
 
+// TestResetClearsPreviousEpisodeAvoidMob confirms clearAvoidMob
+// (environment.go) kills the previous episode's Config.AvoidTargetMobType
+// instance near the bot's current position on Reset, when the agent
+// supports rlenv.EntitySeedAgent — the Reset-time cleanup counterpart to
+// SeedAvoidMob, closing docs/plans/27-stealth-avoidance-task-kind.md's own
+// "Open questions" risk that a seeded hostile mob would otherwise persist
+// (and potentially roam) indefinitely across every later episode and
+// reset, including into another bot's working area on a shared-server run.
+func TestResetClearsPreviousEpisodeAvoidMob(t *testing.T) {
+	agent := &fakeEntitySeedAgent{fakeAgent: newFakeAgent(10, 64, 20)}
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:warden"
+	// newTestEnvironment's *fakeAgent parameter type would drop the
+	// wrapper's extra EntitySeedAgent method, same reason
+	// TestResetGivesEnchantedToolWhenAgentSupportsIt constructs directly
+	// against its own wrapper instead of going through that helper.
+	env, err := rlenv.New(agent, actions.NewRegistry(), cfg)
+	if err != nil {
+		t.Fatalf("rlenv.New: %v", err)
+	}
+
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	if len(agent.clearEntitiesOfTypeCalls) != 1 {
+		t.Fatalf("ClearEntitiesOfType calls = %d, want 1", len(agent.clearEntitiesOfTypeCalls))
+	}
+	got := agent.clearEntitiesOfTypeCalls[0]
+	if got.mobType != "minecraft:warden" {
+		t.Fatalf("ClearEntitiesOfType mobType = %q, want minecraft:warden", got.mobType)
+	}
+	if got.x != 10 || got.y != 64 || got.z != 20 {
+		t.Fatalf("ClearEntitiesOfType position = (%d,%d,%d), want (10,64,20) (the bot's own position before Reset)", got.x, got.y, got.z)
+	}
+}
+
+// TestResetDoesNotClearAvoidMobWhenUnconfigured confirms clearAvoidMob is
+// a no-op when Config.AvoidTargetMobType is unset, even for an agent that
+// does support rlenv.EntitySeedAgent — it must never fire for an episode
+// that was never seeding an avoid mob in the first place.
+func TestResetDoesNotClearAvoidMobWhenUnconfigured(t *testing.T) {
+	agent := &fakeEntitySeedAgent{fakeAgent: newFakeAgent(10, 64, 20)}
+	cfg := testConfig()
+	env, err := rlenv.New(agent, actions.NewRegistry(), cfg)
+	if err != nil {
+		t.Fatalf("rlenv.New: %v", err)
+	}
+
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	if len(agent.clearEntitiesOfTypeCalls) != 0 {
+		t.Fatalf("ClearEntitiesOfType calls = %d, want 0 (AvoidTargetMobType unset)", len(agent.clearEntitiesOfTypeCalls))
+	}
+}
+
 // TestResetFallsBackToPlainToolWhenAgentLacksEnchantedSupport confirms
 // Config.MineRequiredToolEnchantments never fails an episode just because
 // the agent in use doesn't implement rlenv.EnchantedToolSeedAgent — see

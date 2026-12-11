@@ -1618,6 +1618,36 @@ type seedGiveEnchantedItemCall struct {
 	count        int
 }
 
+// fakeEntitySeedAgent wraps fakeAgent to additionally satisfy
+// rlenv.EntitySeedAgent — same reason as fakeEnchantedToolAgent:
+// existing tests using plain fakeAgent keep exercising clearRideVehicle's/
+// clearAvoidMob's own "agent doesn't support this capability" no-op path
+// (environment.go). Only ClearEntitiesOfType is recorded here: nothing in
+// rlenv/environment_test.go currently exercises SeedEntity directly
+// (Combat/Mob-Riding episode seeding goes through SeedCombatMob/
+// SeedVehicle instead), so it's a minimal no-op rather than unused
+// recording machinery.
+type fakeEntitySeedAgent struct {
+	*fakeAgent
+	clearEntitiesOfTypeCalls []clearEntitiesOfTypeCall
+}
+
+type clearEntitiesOfTypeCall struct {
+	x, y, z, radius int
+	mobType         string
+}
+
+func (f *fakeEntitySeedAgent) SeedEntity(context.Context, string, int, string) (int32, error) {
+	return 0, nil
+}
+
+func (f *fakeEntitySeedAgent) ClearEntitiesOfType(_ context.Context, x, y, z, radius int, mobType string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clearEntitiesOfTypeCalls = append(f.clearEntitiesOfTypeCalls, clearEntitiesOfTypeCall{x: x, y: y, z: z, radius: radius, mobType: mobType})
+	return nil
+}
+
 // fakeBuriedTargetAgent wraps fakeAgent to additionally satisfy
 // rlenv.BuriedTargetAgent — a separate type for the same reason
 // fakeEnchantedToolAgent is: existing tests using plain fakeAgent keep

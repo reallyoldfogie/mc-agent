@@ -687,6 +687,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	e.dismountForReset()
 	e.stopSneakForReset()
 	e.clearRideVehicle(ctx)
+	e.clearAvoidMob(ctx)
 	e.restoreMinedBlocks(ctx)
 	e.removeFarSeeded(ctx)
 	e.clearChainDrops(ctx)
@@ -1676,6 +1677,47 @@ func (e *Environment) clearRideVehicle(ctx context.Context) {
 	x, y, z := int(math.Floor(pos.X)), int(math.Floor(pos.Y)), int(math.Floor(pos.Z))
 	if err := clearer.ClearEntitiesOfType(ctx, x, y, z, rideVehicleCleanupRadius, e.cfg.RideVehicleType); err != nil {
 		log.Printf("rlenv: clearing ridden vehicle at (%d,%d,%d): %v", x, y, z, err)
+	}
+}
+
+// avoidMobCleanupRadius is how far around the bot's own current position
+// clearAvoidMob looks for the *previous* episode's Config.AvoidTargetMobType
+// instance to remove. Wider than rideVehicleCleanupRadius: a ridden
+// vehicle only drifts with the bot, but avoid's seeded mob is a live,
+// AI-enabled hostile (SeedAvoidMob deliberately never tags it NoAI — see
+// its own doc comment) that can actively roam or chase under its own AI
+// for an entire episode's step budget, so it can end up considerably
+// farther from the bot's final position than a vehicle ever would.
+const avoidMobCleanupRadius = 48
+
+// clearAvoidMob kills every live instance of the *previous* episode's
+// Config.AvoidTargetMobType near wherever the bot currently is — the
+// Reset-time cleanup counterpart to SeedAvoidMob, same shape as
+// clearRideVehicle immediately above (position-bounded, not ID-specific,
+// same "well-separated shared-server working area" approximation its own
+// doc comment describes and the same deferred precision caveat). Without
+// this, a hostile mob summoned for one avoid episode would persist
+// indefinitely into every later episode and reset: not merely world
+// clutter, the way an unremoved vehicle would be, but a live, roaming
+// threat that could wander into and kill an unrelated bot on a
+// shared-server run — docs/plans/27-stealth-avoidance-task-kind.md's own
+// "Open questions" flagged this risk without resolving it; this closes
+// it. Best effort: a failure is logged, never fails the Reset.
+func (e *Environment) clearAvoidMob(ctx context.Context) {
+	if e.cfg.AvoidTargetMobType == "" {
+		return
+	}
+	clearer, ok := e.agent.(EntitySeedAgent)
+	if !ok {
+		return
+	}
+	pos, _, _, ok := e.agent.GetPosition()
+	if !ok {
+		return
+	}
+	x, y, z := int(math.Floor(pos.X)), int(math.Floor(pos.Y)), int(math.Floor(pos.Z))
+	if err := clearer.ClearEntitiesOfType(ctx, x, y, z, avoidMobCleanupRadius, e.cfg.AvoidTargetMobType); err != nil {
+		log.Printf("rlenv: clearing avoid mob at (%d,%d,%d): %v", x, y, z, err)
 	}
 }
 
