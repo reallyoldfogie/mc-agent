@@ -233,6 +233,23 @@ const (
 	// Config.LightPortalSearchRadius's own doc comment).
 	lightPortalRewardBonus float32 = 10.0
 
+	// vaultRewardBonus is added once, the step the vault
+	// Environment.refreshVaultTarget is tracking (e.vaultState) is
+	// observed to transition from "inactive"/"active" into "unlocking"/
+	// "ejecting" - judged from the vault's own blockstate property, not
+	// from whether ActionUseVault specifically was dispatched (e.g.
+	// another player's key also counts, same "judge from world-state
+	// deltas" reasoning portalRewardBonus already uses). Same magnitude/
+	// philosophy as every other one-shot task-accomplished bonus in this
+	// file. Like lightPortalRewardBonus (and unlike portalRewardBonus/
+	// sleptThroughNightBonus), this one IS effectively gated by
+	// Config.UnlockVaultSearchRadius: there's no vault_state value to
+	// compare against unless this Environment is actually tracking one
+	// (see Config.UnlockVaultSearchRadius's own doc comment).
+	// docs/plans/28-trial-chamber-readiness.md (local to mc-rsi-trainer,
+	// untracked), gap 3.
+	vaultRewardBonus float32 = 10.0
+
 	// fetchRememberedRewardBonus is added once, the step an actual
 	// InventoryCount increase on Config.PlaceTargetItem is observed while
 	// ChainStage == 0 — judged from real world state (see

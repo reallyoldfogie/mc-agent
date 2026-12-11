@@ -1566,6 +1566,92 @@ func usePortalAt(ctx context.Context, agent models.CommandAgent, pos models.V3) 
 	return completion
 }
 
+// vaultBlockName is the exact block FindVisibleBlock/UseVault search for
+// - docs/plans/28-trial-chamber-readiness.md (local to mc-rsi-trainer,
+// untracked) gap 3. Ominous vaults use the same block name (the ominous
+// variant is a separate held-key/loot-table distinction, not a separate
+// block - see agent.vaultKeyItemName's own doc comment), so no second
+// name is needed here.
+const vaultBlockName = "minecraft:vault"
+
+// useVaultDefaultMaxDistance mirrors usePortalDefaultMaxDistance's own
+// default for UseVault's by-radius form.
+const useVaultDefaultMaxDistance = 16
+
+// UseVault mirrors UsePortal's exact shape: a by-radius search form for
+// a human typing a chat command, and an exact-position form (3 args) for
+// a caller that already resolved a target itself (rlenv, via
+// FindVisibleBlock(vaultBlockName, ...)) - same split UsePortal/
+// SleepInBed use.
+type UseVault struct{}
+
+func (UseVault) Name() string  { return "usevault" }
+func (UseVault) Usage() string { return "useVault [maxDistance] | useVault <x> <y> <z>" }
+func (UseVault) Execute(ctx context.Context, agent models.CommandAgent, args []string) (models.Completion, error) {
+	if len(args) == 3 {
+		x, err := parseFloat(args[0])
+		if err != nil {
+			_ = agent.SendChat("Invalid X coordinate")
+			return models.Done(nil), nil
+		}
+		y, err := parseFloat(args[1])
+		if err != nil {
+			_ = agent.SendChat("Invalid Y coordinate")
+			return models.Done(nil), nil
+		}
+		z, err := parseFloat(args[2])
+		if err != nil {
+			_ = agent.SendChat("Invalid Z coordinate")
+			return models.Done(nil), nil
+		}
+		return useVaultAt(ctx, agent, models.V3{X: x, Y: y, Z: z}), nil
+	}
+
+	if len(args) > 1 {
+		_ = agent.SendChat("Usage: useVault [maxDistance] | useVault <x> <y> <z>")
+		return models.Done(nil), nil
+	}
+
+	maxDistance := useVaultDefaultMaxDistance
+	if len(args) == 1 {
+		d, err := strconv.Atoi(args[0])
+		if err != nil || d <= 0 {
+			_ = agent.SendChat("Usage: useVault [maxDistance] - maxDistance must be a positive integer")
+			return models.Done(nil), nil
+		}
+		maxDistance = d
+	}
+
+	x, y, z, found, err := agent.FindVisibleBlock(ctx, vaultBlockName, maxDistance)
+	if err != nil {
+		_ = agent.SendChat("Find vault error: " + err.Error())
+		return models.Done(nil), nil
+	}
+	if !found {
+		_ = agent.SendChat(fmt.Sprintf("No visible vault found within %d blocks", maxDistance))
+		return models.Done(nil), nil
+	}
+	return useVaultAt(ctx, agent, models.V3{X: x, Y: y, Z: z}), nil
+}
+
+// useVaultAt launches UnlockVaultAt in a goroutine (it blocks until the
+// server confirms the vault_state transition or the timeout passes) and
+// returns a Completion that resolves with the outcome - mirrors
+// usePortalAt's own pattern.
+func useVaultAt(ctx context.Context, agent models.CommandAgent, pos models.V3) models.Completion {
+	completion, resolve := models.NewCompletion()
+	go func() {
+		err := agent.UnlockVaultAt(ctx, pos)
+		if err != nil {
+			_ = agent.SendChat("Use vault error: " + err.Error())
+		} else {
+			_ = agent.SendChat("Vault unlocked")
+		}
+		resolve(err)
+	}()
+	return completion
+}
+
 // lightPortalDefaultMaxDistance mirrors usePortalDefaultMaxDistance's own
 // default, for LightPortal's by-radius form.
 const lightPortalDefaultMaxDistance = 16

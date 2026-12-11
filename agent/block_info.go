@@ -42,3 +42,21 @@ func (a *agent) FullBlockName(stateID uint32) string {
 	}
 	return a.shapeMgr.FullBlockName(stateID)
 }
+
+// GetBlockPropertiesAt returns the named blockstate properties of the
+// block at integer coordinates (ix, iy, iz) - BlockNameAt's sibling for
+// a caller that needs a specific property value (e.g. vault_state,
+// trial_spawner_state), not just the block's bare name. Mirrors
+// BlockNameAt's own world.GetBlockAt lookup exactly (+0.5 centering,
+// loaded check), just resolving properties instead of a name.
+func (a *agent) GetBlockPropertiesAt(ix, iy, iz int) (map[string]string, bool) {
+	world := a.GetWorld()
+	if world == nil || a.shapeMgr == nil {
+		return nil, false
+	}
+	stateID, loaded := world.GetBlockAt(float64(ix)+0.5, float64(iy)+0.5, float64(iz)+0.5)
+	if !loaded {
+		return nil, false
+	}
+	return a.shapeMgr.GetBlockProperties(stateID), true
+}

@@ -206,6 +206,20 @@ type CommandAgent interface {
 	// performing its own search.
 	LightPortalFrame(ctx context.Context, frame PortalFrame) error
 
+	// UnlockVaultAt walks to the vault block already known to be at pos
+	// (e.g. from FindVisibleBlock("minecraft:vault", ...)) and uses the
+	// held trial key on it, then waits for its own vault_state blockstate
+	// property to move off "inactive"/"active" into "unlocking" -
+	// confirming the unlock actually registered server-side. Does not
+	// itself check whether a trial key is held, nor search for the vault
+	// - the same "resolve once, dispatch exact state" split
+	// UsePortalAt/FindNearestPortal above already use, a caller that
+	// dispatches far more often than a human types a chat command
+	// (rlenv) resolving the target itself via FindVisibleBlock and the
+	// held-key check via IsEquipped. docs/plans/28-trial-chamber-
+	// readiness.md (local to mc-rsi-trainer, untracked), gap 3.
+	UnlockVaultAt(ctx context.Context, pos V3) error
+
 	// LightPortal finds the nearest unlit nether portal frame within
 	// maxDistance blocks (0 uses a sensible default) and ignites it.
 	// Returns an error if no frame is found, no flint and steel is held,

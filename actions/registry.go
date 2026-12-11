@@ -62,6 +62,7 @@ func RegisterDefaults(reg models.ActionRegistry[models.CommandAgent]) {
 	reg.Register(PickUpItem{})
 	reg.Register(UsePortal{})
 	reg.Register(LightPortal{})
+	reg.Register(UseVault{})
 	reg.Register(KillCreeperForGunpowder{})
 	reg.Register(Craft{})
 	reg.Register(Place{})

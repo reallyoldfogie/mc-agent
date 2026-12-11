@@ -217,6 +217,23 @@ type Config struct {
 	// GetDimension()/GetTimeOfDay(), which are always trackable.
 	LightPortalSearchRadius int
 
+	// UnlockVaultSearchRadius, if > 0, enables ActionUseVault:
+	// FindVisibleBlock searches this many blocks for a minecraft:vault
+	// block to unlock. Same shape as PortalSearchRadius's own doc
+	// comment: no companion "target name" field, a vault isn't
+	// identified by name. <= 0 (the default) means this Environment
+	// instance doesn't pose a vault-unlocking task: ActionUseVault
+	// becomes a safe no-op. Unlike PortalSearchRadius's reward
+	// (deliberately NOT Config-gated), reward.go's vaultRewardBonus IS
+	// effectively gated by this field, the same way
+	// LightPortalSearchRadius gates lightPortalRewardBonus: the
+	// vault_state value it compares before/after (Environment.vaultState)
+	// is only ever tracked while this is > 0 (see refreshVaultTarget) -
+	// there's no vault-identifying signal to compare against otherwise.
+	// docs/plans/28-trial-chamber-readiness.md (local to mc-rsi-trainer,
+	// untracked), gap 3.
+	UnlockVaultSearchRadius int
+
 	// CraftTargetItem, if set, is the item name (e.g. "minecraft:stick")
 	// this episode's crafting task targets — enables ActionCraft, following
 	// MineTargetBlock's exact "environment poses the task" pattern
@@ -979,6 +996,8 @@ type TaskOverride struct {
 	SleepSearchRadius       int
 	PortalSearchRadius      int
 	LightPortalSearchRadius int
+	// UnlockVaultSearchRadius is Config.UnlockVaultSearchRadius for this episode.
+	UnlockVaultSearchRadius int
 	CraftTargetItem         string
 	CraftSearchRadius       int
 

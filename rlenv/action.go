@@ -340,8 +340,26 @@ const (
 	// ActionStartSneak's own reasoning.
 	ActionStopSneak
 
+	// ActionUseVault dispatches "useVault <x> <y> <z>" at Environment's
+	// own already-resolved e.vaultX/Y/Z (see refreshVaultTarget) - the
+	// same "dispatch Environment's own already-resolved coordinates,
+	// don't let the dispatched action re-search independently" reasoning
+	// as ActionUsePortal's own doc comment. agent.UnlockVaultAt walks
+	// there, uses the held trial key, and waits for vault_state to
+	// actually transition, same shape as UsePortalAt waiting for the
+	// dimension to actually change. A safe no-op (like an unconfigured
+	// ActionUsePortal) when Config.UnlockVaultSearchRadius <= 0, nothing
+	// is currently visible, or no trial key is held (LiveAgent.IsEquipped
+	// - the same equip-gate ActionEquip/ActionPlaceStandalone's own cases
+	// already use for their own held-item preconditions) -
+	// docs/plans/28-trial-chamber-readiness.md (local to mc-rsi-trainer,
+	// untracked), gap 3. Rewarded via reward.go's vaultRewardBonus, same
+	// "not covered by any other reward term" reasoning as
+	// ActionUsePortal's own portalRewardBonus.
+	ActionUseVault
+
 	// NumActions is this environment's ActionSpace().
-	NumActions = int(ActionStopSneak) + 1
+	NumActions = int(ActionUseVault) + 1
 )
 
 // actionNames is ActionName's lookup table, colocated with the const block
@@ -383,6 +401,7 @@ var actionNames = map[rl.Action]string{
 	ActionPillarUp:                "pillar_up",
 	ActionStartSneak:              "start_sneak",
 	ActionStopSneak:               "stop_sneak",
+	ActionUseVault:                "use_vault",
 }
 
 // ActionName is the stable, short label for action (e.g. for a Prometheus
@@ -434,6 +453,7 @@ const (
 	mineRememberedActionName          = "mineremembered"
 	fetchRememberedActionName         = "fetchremembered"
 	pillarUpActionName                = "pillarup"
+	useVaultActionName                = "usevault"
 	startSneakActionName              = "startsneak"
 	stopSneakActionName               = "stopsneak"
 )
@@ -653,6 +673,11 @@ func (e *Environment) resolveDispatch(action rl.Action) (dispatch actionDispatch
 			return actionDispatch{}, false, nil
 		}
 		return actionDispatch{name: stopSneakActionName, args: nil}, true, nil
+	case ActionUseVault:
+		if !e.actionLegal(ActionUseVault) {
+			return actionDispatch{}, false, nil
+		}
+		return actionDispatch{name: useVaultActionName, args: coordArgs(e.vaultX, e.vaultY, e.vaultZ)}, true, nil
 	default:
 		return actionDispatch{}, false, fmt.Errorf("rlenv: action %d out of range [0, %d)", action, NumActions)
 	}
@@ -776,6 +801,18 @@ func (e *Environment) actionLegal(action rl.Action) bool {
 		// item from the generic distance/depth reward already in play,
 		// not from a hand-coded "is this a good moment" heuristic here).
 		return e.cfg.PillarUpTargetItem != "" && e.agent.InventoryCount(e.cfg.PillarUpTargetItem) > 0
+	case ActionUseVault:
+		// Gated on a held trial key, the same masking-efficiency
+		// reasoning ActionSpearChargeWithApproach/ActionMaceSmashWithApproach's
+		// own weapon gates use, plus excluding a vault already mid-unlock
+		// (e.vaultState) - a policy spamming ActionUseVault after the
+		// first success would otherwise waste probability mass on a
+		// guaranteed-redundant use, same reasoning
+		// ActionMineRemembered's own mineRememberedCandidateExists gate
+		// uses for its own deterministic-failure case.
+		return e.cfg.UnlockVaultSearchRadius > 0 && e.vaultVisible &&
+			e.agent.IsEquipped(vaultKeyItemName) &&
+			e.vaultState != "unlocking" && e.vaultState != "ejecting"
 	default:
 		return false
 	}

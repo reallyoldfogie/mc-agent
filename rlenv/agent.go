@@ -123,4 +123,12 @@ type LiveAgent interface {
 	// is doing, the same way GetLastHeardWardenSound isn't gated on
 	// AvoidTargetMobType.
 	GetHeldLodestoneTarget() (dimension string, x, y, z int64, tracked, known bool)
+
+	// GetBlockPropertiesAt returns the named blockstate properties of the
+	// block at integer coordinates - see models.WorldOperations'
+	// GetBlockPropertiesAt (its own doc comment covers why this is free,
+	// local data). Used by refreshVaultTarget to read vault_state
+	// (docs/plans/28-trial-chamber-readiness.md, local to mc-rsi-trainer
+	// and untracked, gap 3's resolution).
+	GetBlockPropertiesAt(ix, iy, iz int) (props map[string]string, loaded bool)
 }

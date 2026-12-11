@@ -60,6 +60,23 @@ type fakeAgent struct {
 	usePortalAtErr            error
 	usePortalAtCalls          int
 
+	// Vault simulation: vaultBlockFound/X/Y/Z is what FindVisibleBlock
+	// reports for blockName=="minecraft:vault" - its own dedicated
+	// branch, not the shared mineBlockName fallback, mirroring
+	// tableVisible's own dedicated crafting-table branch (both FindVisibleBlock
+	// callers that shouldn't collide with a test's separately-configured
+	// mine target). blockProperties, keyed by integer coordinates, is
+	// what GetBlockPropertiesAt reports (vault_state and anything else a
+	// test wants to simulate); unlockVaultAtErr, if set, is what
+	// UnlockVaultAt returns instead of succeeding; unlockVaultAtCalls
+	// records every pos passed. Mirrors UsePortalAt's own shape.
+	vaultBlockFound          bool
+	vaultBlockX, vaultBlockY float64
+	vaultBlockZ              float64
+	blockProperties          map[[3]int]map[string]string
+	unlockVaultAtErr         error
+	unlockVaultAtCalls       []models.V3
+
 	// Portal frame simulation: frame/frameFound is what FindPortalFrame
 	// reports; lightPortalFrameErr, if set, is what LightPortalFrame
 	// returns instead of succeeding (simulating the ignition never
@@ -1370,6 +1387,12 @@ func (f *fakeAgent) FindVisibleBlock(_ context.Context, blockName string, radius
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.findVisibleBlockCalls++
+	if blockName == "minecraft:vault" {
+		if !f.vaultBlockFound {
+			return 0, 0, 0, false, nil
+		}
+		return f.vaultBlockX, f.vaultBlockY, f.vaultBlockZ, true, nil
+	}
 	if blockName == "minecraft:crafting_table" {
 		// Handled before the chainBlocks/chainBlocksHidden branch below,
 		// deliberately: chainBlocksHidden only ever simulates the chain's
@@ -2133,6 +2156,28 @@ func (f *fakeAgent) UsePortalAt(context.Context, models.V3) error {
 	defer f.mu.Unlock()
 	f.usePortalAtCalls++
 	return f.usePortalAtErr
+}
+
+// GetBlockPropertiesAt reports blockProperties[{ix,iy,iz}] if the test
+// configured one, else not-loaded (nil, false) - mirrors BlockNameAt's
+// own "unconfigured means air/not-found" default.
+func (f *fakeAgent) GetBlockPropertiesAt(ix, iy, iz int) (map[string]string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.blockProperties == nil {
+		return nil, false
+	}
+	props, ok := f.blockProperties[[3]int{ix, iy, iz}]
+	return props, ok
+}
+
+// UnlockVaultAt records pos and returns unlockVaultAtErr if the test
+// configured one, nil otherwise - mirrors UsePortalAt's own shape.
+func (f *fakeAgent) UnlockVaultAt(_ context.Context, pos models.V3) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unlockVaultAtCalls = append(f.unlockVaultAtCalls, pos)
+	return f.unlockVaultAtErr
 }
 
 // GetDimension reports dimensionTypeID/dimensionName/dimensionInitialized
