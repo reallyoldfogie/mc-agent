@@ -2,6 +2,7 @@ package structure
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,15 +100,28 @@ func LoadFile(path string) (*Structure, error) {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer f.Close()
+	return LoadReader(f, path)
+}
 
-	root, err := DecodeNBT(f)
+// LoadReader is LoadFile's own logic minus the os.Open - for a source that
+// isn't a plain filesystem path, such as an embed.FS entry (go:embed can
+// only embed files inside the importing module, so a caller elsewhere -
+// e.g. mc-rsi-trainer's own trial-chamber template-seeding assets,
+// docs/plans/28-trial-chamber-readiness.md gap 6, local to that repo and
+// untracked - embeds its own copy and needs to decode the resulting
+// []byte/fs.File, not a path on this module's disk). nameHint is used
+// exactly as path is in LoadFile: an extension hint for registeredFormats'
+// try-order, and for this call's own error messages: it need not be a
+// real filesystem path.
+func LoadReader(r io.Reader, nameHint string) (*Structure, error) {
+	root, err := DecodeNBT(r)
 	if err != nil {
-		return nil, fmt.Errorf("decode %s: %w", path, err)
+		return nil, fmt.Errorf("decode %s: %w", nameHint, err)
 	}
 
-	candidates := registeredFormats(path)
+	candidates := registeredFormats(nameHint)
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("decode %s: no structure formats registered", path)
+		return nil, fmt.Errorf("decode %s: no structure formats registered", nameHint)
 	}
 	tried := make([]string, 0, len(candidates))
 	for _, f := range candidates {
@@ -117,9 +131,9 @@ func LoadFile(path string) (*Structure, error) {
 		}
 		s, err := f.Decode(root)
 		if err != nil {
-			return nil, fmt.Errorf("decode %s as %s format: %w", path, f.Name(), err)
+			return nil, fmt.Errorf("decode %s as %s format: %w", nameHint, f.Name(), err)
 		}
 		return s, nil
 	}
-	return nil, fmt.Errorf("decode %s: content did not match any known structure format (tried: %s)", path, strings.Join(tried, ", "))
+	return nil, fmt.Errorf("decode %s: content did not match any known structure format (tried: %s)", nameHint, strings.Join(tried, ", "))
 }
