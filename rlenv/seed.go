@@ -313,6 +313,14 @@ func DefaultEpisodeSeeder(ctx context.Context, agent SeedAgent, cfg Config) erro
 			}
 		}
 	}
+	if cfg.UnlockVaultSearchRadius > 0 {
+		// Optional, same pattern as the other task branches above.
+		if vaultKeySeeder, ok := agent.(VaultKeySeedAgent); ok {
+			if err := vaultKeySeeder.SeedVaultKey(ctx); err != nil {
+				return fmt.Errorf("seeding vault key: %w", err)
+			}
+		}
+	}
 	if cfg.ChainStage == 0 && cfg.PlaceTargetItem != "" {
 		// ToolSeedAgent is the base SeedAgent's own optional capability
 		// already used for Config.MineRequiredTool — reused as-is, no new
@@ -390,6 +398,22 @@ type FlightSeedAgent interface {
 	// SeedElytra ensures the bot has an elytra equipped and a working
 	// firework-rocket supply — see agent.SeedElytra's doc comment.
 	SeedElytra(ctx context.Context) error
+}
+
+// VaultKeySeedAgent is the optional capability an UnlockVault episode needs
+// (docs/plans/28-trial-chamber-readiness.md, local to mc-rsi-trainer and
+// untracked, gap 3): giving the bot a trial key and equipping it, in one
+// call — same "give and equip, so the episode is about the approach, not
+// inventory management" reasoning as CombatSeedAgent/SpearSeedAgent/
+// MaceSeedAgent's own weapon seeding below, not ToolSeedAgent's own
+// give-only MineRequiredTool convention (that tool gets equipped by the
+// mine action itself; UnlockVaultAt does not — it only ever uses whatever
+// is already in the main hand, matching ActionUseVault's own legality gate
+// requiring the key already equipped before dispatch is even allowed).
+type VaultKeySeedAgent interface {
+	// SeedVaultKey ensures the bot has a trial key and has it equipped —
+	// see agent.SeedVaultKey's own doc comment.
+	SeedVaultKey(ctx context.Context) error
 }
 
 // CombatSeedAgent is the optional capability a Combat episode needs

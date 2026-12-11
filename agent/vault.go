@@ -31,6 +31,32 @@ func (a *agent) VaultStateAt(pos models.V3) (state string, ok bool) {
 	return state, ok
 }
 
+// vaultKeySeedItem is what SeedVaultKey gives and equips - the regular
+// trial key, not the ominous variant (minecraft:ominous_trial_key), same
+// scoping as UnlockVaultAt's own doc comment: ominous vaults are plan 28's
+// gap 5, out of scope here.
+const vaultKeySeedItem = "minecraft:trial_key"
+
+// SeedVaultKey ensures the bot has a trial key and has it equipped, via
+// RCON - training convenience for UnlockVault episode seeding, the
+// vault-task analogue of SeedSpearMob/SeedMaceMob's own give-and-equip
+// weapon seeding (same "episode is about the approach, not inventory
+// management" reasoning those give). Unlike those two, there is no mob to
+// seed here - the vault block itself is placed by whatever structure
+// Config.CloneAreaFrom/ClearAreaRadius already seeds the episode's area
+// from, not by this method.
+func (a *agent) SeedVaultKey(ctx context.Context) error {
+	if !a.IsEquipped(vaultKeySeedItem) {
+		if err := a.SeedGiveItem(ctx, vaultKeySeedItem, 1); err != nil {
+			return fmt.Errorf("seed vault key: giving key: %w", err)
+		}
+		if err := a.Equip(ctx, vaultKeySeedItem); err != nil {
+			return fmt.Errorf("seed vault key: equipping key: %w", err)
+		}
+	}
+	return nil
+}
+
 // UnlockVaultAt walks within interaction range of the vault at pos (a
 // solid block - MoveTo can never get within its own goal radius of pos
 // itself, the same reasoning agent.openCraftingTable's own doc comment
