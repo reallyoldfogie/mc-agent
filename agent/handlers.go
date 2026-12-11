@@ -1045,7 +1045,102 @@ func (a *agent) onExplosion(p pk.Packet) error {
 		return nil
 	}
 
-	return applyExplosionKnockback(a.logger, a.moveExec, kbX, kbY, kbZ)
+	if err := applyExplosionKnockback(a.logger, a.moveExec, kbX, kbY, kbZ); err != nil {
+		return err
+	}
+
+	a.checkLedgeDangerAfterKnockback(kbX, kbZ)
+	return nil
+}
+
+// ledgeDangerLookahead is how far along a knockback's own horizontal
+// direction checkLedgeDangerAfterKnockback looks for a dangerous/lethal
+// drop before triggering a ledge-recovery retreat - matched to roughly
+// how far an explosion-strength knockback actually carries a player over
+// the several ticks a real push plays out across (physics.
+// KnockbackHorizontalStrength's own magnitude plus residual drift), not a
+// full physics simulation of the resulting trajectory. Docs/plans/
+// 28-trial-chamber-readiness.md (local to mc-rsi-trainer, untracked) gap
+// 2's own "Resolved design" - a Breeze's wind-charge attack resolves as
+// exactly this kind of explosion knockback, confirmed against decompiled
+// source there.
+const ledgeDangerLookahead = 3.0
+
+// defaultLedgeDangerHealth is the health checkLedgeDangerAfterKnockback
+// assumes when Health() hasn't synced yet (known=false) - full vanilla
+// health, the same "don't treat an unknown state as already-critical"
+// reasoning as using a fixed default elsewhere in this codebase, so a
+// momentarily-unsynced health reading doesn't itself manufacture a false
+// "lethal fall" classification.
+const defaultLedgeDangerHealth = 20.0
+
+// ledgeRecoveryExecutor is the optional capability
+// checkLedgeDangerAfterKnockback uses, if the configured movement
+// executor has it - movement.PhysicsMovementExecutor is the only real
+// implementation. Type-asserted rather than added to
+// models.MovementExecutor itself, same reasoning as WalkabilityAgent/
+// ToolSeedAgent elsewhere in this codebase (rlenv/walkability.go,
+// rlenv/seed.go): not every MovementExecutor needs this, and growing the
+// required interface would force every test fake in this codebase to
+// grow a new no-op method for a safety net most of them have no reason
+// to exercise.
+type ledgeRecoveryExecutor interface {
+	TriggerLedgeRecovery(awayX, awayZ float64)
+}
+
+// checkLedgeDangerAfterKnockback runs once applyExplosionKnockback has
+// already applied a real (server-dictated) knockback velocity unchanged -
+// this never modifies or suppresses that velocity, only reacts to it.
+// Projects ledgeDangerLookahead blocks along the knockback's own
+// horizontal direction, and if physics.PredictFallDistance/GetDropSafety
+// classify what's actually there as DropDangerous or DropLethal, calls
+// TriggerLedgeRecovery with the opposite (away-from-the-drop) direction -
+// see that method's own doc comment for what happens next. A purely
+// vertical knockback (no horizontal component) or missing world/shape
+// access is a silent no-op: there is nothing to walk into, or nothing to
+// check with.
+func (a *agent) checkLedgeDangerAfterKnockback(kbX, kbZ float64) {
+	horizontalMag := math.Hypot(kbX, kbZ)
+	if horizontalMag < 0.01 {
+		return
+	}
+	pos, ok := a.GetPositionSimple()
+	if !ok {
+		return
+	}
+	world := a.GetWorld()
+	shapeMgr := a.BlockShapeManager()
+	if world == nil || shapeMgr == nil {
+		return
+	}
+
+	dirX, dirZ := kbX/horizontalMag, kbZ/horizontalMag
+	lookaheadStart := models.V3{X: pos.X + dirX*ledgeDangerLookahead, Y: pos.Y, Z: pos.Z + dirZ*ledgeDangerLookahead}
+	fallDistance, landingY := physics.PredictFallDistance(lookaheadStart, world, shapeMgr)
+	if fallDistance <= 0 {
+		return
+	}
+	landingPos := models.V3{X: lookaheadStart.X, Y: landingY, Z: lookaheadStart.Z}
+
+	health, _, _, healthKnown := a.Health()
+	healthForCheck := float64(defaultLedgeDangerHealth)
+	if healthKnown {
+		healthForCheck = float64(health)
+	}
+
+	switch physics.GetDropSafety(lookaheadStart, landingPos, healthForCheck, world, shapeMgr) {
+	case physics.DropDangerous, physics.DropLethal:
+	default:
+		return
+	}
+
+	recoveryExec, ok := a.moveExec.(ledgeRecoveryExecutor)
+	if !ok {
+		return
+	}
+	recoveryExec.TriggerLedgeRecovery(-dirX, -dirZ)
+	a.logf("[onExplosion] Dangerous knockback detected toward (%.1f, %.1f, %.1f) (fall %.1f blocks) - triggering ledge recovery",
+		landingPos.X, landingPos.Y, landingPos.Z, fallDistance)
 }
 
 // applyExplosionKnockback adds an explosion's knockback delta onto the

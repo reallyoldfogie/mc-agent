@@ -163,8 +163,8 @@ type PhysicsMovementExecutor struct {
 	// flip to false for a single tick for an unrelated reason.
 	standingSneak atomic.Bool
 	stopChan      chan struct{}
-	ctx       context.Context
-	cancel    context.CancelFunc
+	ctx           context.Context
+	cancel        context.CancelFunc
 
 	// Path navigation state
 	currentPath *pathfinding.Path
@@ -261,6 +261,19 @@ type PhysicsMovementExecutor struct {
 	// starts fresh rather than inheriting a stale count.
 	repeatedRepathTarget models.V3
 	repeatedRepathCount  int
+
+	// ledgeRecoveryMu/ledgeRecoveryUntil/ledgeRecoveryAwayX/Z back
+	// TriggerLedgeRecovery's own short priority-retreat window (docs/
+	// plans/28-trial-chamber-readiness.md, local to mc-rsi-trainer and
+	// untracked, gap 2) - a separate mutex from navigationMu/pathMu
+	// above since this is a cross-cutting override checked every tick
+	// regardless of mode, not navigation-specific state. ledgeRecoveryUntil
+	// zero means "not active" - see activeLedgeRecoveryInputs' own doc
+	// comment for how tick() consults this ahead of its own mode switch.
+	ledgeRecoveryMu    sync.Mutex
+	ledgeRecoveryUntil time.Time
+	ledgeRecoveryAwayX float64
+	ledgeRecoveryAwayZ float64
 
 	// Manual input state (thread-safe)
 	manualInputsMu sync.RWMutex  // Protects manual inputs
@@ -799,6 +812,67 @@ func (pe *PhysicsMovementExecutor) SetClutchCallback(callback func(plan physics.
 // SetTelemetryRecorder sets an optional telemetry recorder for testing.
 func (pe *PhysicsMovementExecutor) SetTelemetryRecorder(recorder models.MovementTelemetryRecorder) {
 	pe.telemetryRecorder = recorder
+}
+
+// ledgeRecoveryDuration bounds how long TriggerLedgeRecovery's retreat
+// window overrides tick()'s own mode-based input generation - long
+// enough to clear a typical knockback's own ledgeDangerLookahead travel
+// distance (agent.checkLedgeDangerAfterKnockback's own constant) at
+// Sneak-reduced speed, short enough that a false-positive trigger (the
+// drop prediction turning out wrong once the bot actually gets there)
+// doesn't stall whatever task was active for long. Docs/plans/
+// 28-trial-chamber-readiness.md (local to mc-rsi-trainer, untracked)
+// gap 2's own "Resolved design."
+const ledgeRecoveryDuration = 600 * time.Millisecond
+
+// TriggerLedgeRecovery starts a short, priority retreat: for
+// ledgeRecoveryDuration, tick() overrides whatever mode-specific inputs
+// would normally be generated with a plain "walk directly away, sneaking"
+// input (awayX, awayZ - a world-absolute horizontal direction vector,
+// not necessarily normalized; see tickPosition/applyMovementInput's own
+// "Throttle is in world-absolute coordinates" doc comment), then lets
+// whichever mode was previously active resume exactly where it left off
+// - no path/target state is touched while the override is in effect, so
+// there is nothing to restore. Safe to call from any goroutine (e.g. a
+// packet handler reacting to a just-applied explosion knockback) since
+// it only ever writes ledgeRecoveryMu-guarded state, never drives
+// movement synchronously itself. See agent.checkLedgeDangerAfterKnockback
+// for the one real caller and the drop-prediction check that decides
+// whether to call this at all.
+func (pe *PhysicsMovementExecutor) TriggerLedgeRecovery(awayX, awayZ float64) {
+	pe.ledgeRecoveryMu.Lock()
+	defer pe.ledgeRecoveryMu.Unlock()
+	pe.ledgeRecoveryUntil = time.Now().Add(ledgeRecoveryDuration)
+	pe.ledgeRecoveryAwayX = awayX
+	pe.ledgeRecoveryAwayZ = awayZ
+}
+
+// activeLedgeRecoveryInputs reports the retreat inputs TriggerLedgeRecovery
+// last set, and whether its window is still open - tick() consults this
+// ahead of its own mode switch (PhysicsModeIdle/Navigating/Manual) each
+// tick, so a ledge-danger retreat always takes priority over whatever the
+// active task would otherwise have the bot do, without needing a new
+// PhysicsMode of its own or touching any mode's own path/target state.
+// Sneak:true mirrors FollowManager's own "close in, slow down" choice at
+// SneakDistance - a controlled retreat, not a sprint that could carry the
+// bot past the very edge it's retreating from. Yaw is left unset
+// (math.NaN(), "don't change") since this is a world-absolute-direction
+// retreat, not a look-direction-relative one - see TriggerLedgeRecovery's
+// own doc comment on the throttle convention.
+func (pe *PhysicsMovementExecutor) activeLedgeRecoveryInputs() (physics.Inputs, bool) {
+	pe.ledgeRecoveryMu.Lock()
+	defer pe.ledgeRecoveryMu.Unlock()
+	if pe.ledgeRecoveryUntil.IsZero() || time.Now().After(pe.ledgeRecoveryUntil) {
+		return physics.Inputs{}, false
+	}
+	_, _, pitch, _ := pe.physicsState.GetPosition()
+	return physics.Inputs{
+		ThrottleX: pe.ledgeRecoveryAwayX,
+		ThrottleZ: pe.ledgeRecoveryAwayZ,
+		Yaw:       math.NaN(),
+		Pitch:     pitch,
+		Sneak:     true,
+	}, true
 }
 
 // SetStuckRecoveryCallback sets a callback for stuck recovery.
@@ -1764,17 +1838,28 @@ func (pe *PhysicsMovementExecutor) tick() {
 	mode := pe.mode
 	pe.modeMu.RUnlock()
 
-	// (A) Generate inputs based on mode — identical whether mounted or not
+	// (A) Generate inputs based on mode — identical whether mounted or not.
+	// A still-open ledge-recovery window (TriggerLedgeRecovery) takes
+	// priority over every mode while walking: whatever the active task
+	// was doing resumes untouched once the window closes, since nothing
+	// below mutates path/target state while this override is in effect.
+	// Not honored while mounted - riding inputs translate completely
+	// differently (handleRidingTick below), and a mount isn't what a
+	// knockback-driven ledge check is reasoning about.
 	var inputs physics.Inputs
-	switch mode {
-	case PhysicsModeIdle:
-		inputs = pe.generateIdleInputs()
-	case PhysicsModeNavigating:
-		inputs = pe.generateNavigationInputs()
-	case PhysicsModeManual:
-		inputs = pe.generateManualInputs()
-	default:
-		inputs = physics.Inputs{} // Zero inputs
+	if recoveryInputs, active := pe.activeLedgeRecoveryInputs(); active && !isMounted {
+		inputs = recoveryInputs
+	} else {
+		switch mode {
+		case PhysicsModeIdle:
+			inputs = pe.generateIdleInputs()
+		case PhysicsModeNavigating:
+			inputs = pe.generateNavigationInputs()
+		case PhysicsModeManual:
+			inputs = pe.generateManualInputs()
+		default:
+			inputs = physics.Inputs{} // Zero inputs
+		}
 	}
 
 	if isMounted {
