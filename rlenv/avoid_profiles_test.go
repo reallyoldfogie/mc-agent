@@ -13,6 +13,7 @@ func TestAvoidProfileForKnownMobTypesReturnsTheirOwnProfile(t *testing.T) {
 		{"evoker", avoidDangerProfile{SafeRadius: 20, VisibilityGated: true}},
 		{"vex", avoidDangerProfile{SafeRadius: 8, VisibilityGated: false}},
 		{"warden", avoidDangerProfile{SafeRadius: 16, VisibilityGated: false}},
+		{"breeze", avoidDangerProfile{SafeRadius: 16, VisibilityGated: true}},
 	}
 	for _, c := range cases {
 		if got := avoidProfileFor(c.mobType); got != c.want {

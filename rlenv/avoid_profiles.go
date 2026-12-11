@@ -86,6 +86,15 @@ var avoidProfiles = map[string]avoidDangerProfile{
 	// live-confirmed, so this entry is no longer blocked the way the prior
 	// comment here described.
 	"warden": {SafeRadius: 16, VisibilityGated: false},
+	// breeze: BreezeShootTask's own MAX_SQUARED_RANGE = 256 gives a literal
+	// 16-block wind-charge attack range (sqrt(256) = 16) - docs/plans/
+	// 28-trial-chamber-readiness.md (local to mc-rsi-trainer, untracked)
+	// gap 2's own "Resolved design." VisibilityGated: true, unlike the vex/
+	// warden entries above: a wind charge is an aimed ranged attack
+	// requiring line of sight to the target (AbstractWindChargeEntity's own
+	// shoot path), not something that reaches through walls the way a
+	// vex's charge or a warden's vibration sense does.
+	"breeze": {SafeRadius: 16, VisibilityGated: true},
 }
 
 // avoidProfileFor normalizes mobType the same way combat.Classify
