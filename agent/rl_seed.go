@@ -498,6 +498,48 @@ func (a *agent) SeedGiveEnchantedItem(ctx context.Context, itemName string, ench
 	return nil
 }
 
+// SeedStatusEffect applies a status effect to the bot's own player entity
+// via RCON ("effect give <player> <effect> <seconds> <amplifier>"),
+// training convenience for any episode that needs the bot to carry a
+// specific status effect at Reset time (docs/plans/
+// 28-trial-chamber-readiness.md, local to mc-rsi-trainer and untracked,
+// gap 5: ominous trial spawners/vaults require Bad Omen/Trial Omen -
+// confirmed in decompiled source, TrialSpawnerData.java's findPlayerWithOmen,
+// that minecraft:trial_omen is what a nearby spawner actually checks for,
+// with minecraft:bad_omen only working indirectly via the server's own
+// auto-conversion). Deliberately generic (any effectName, not a
+// trial-omen-specific method) - the RCON command and the sync wait below
+// are identical for every status effect, same reasoning as
+// SeedGiveItem's own generic "any itemName" shape. Not wired into any
+// rlenv Config field, optional seed-agent interface, or task kind yet -
+// that plan's own gap 5 text frames ominous vaults as out of scope unless
+// they specifically become a goal; this exists so the one genuinely new
+// piece (an RCON helper to apply the effect) is ready the moment they do.
+func (a *agent) SeedStatusEffect(ctx context.Context, effectName string, durationSeconds int, amplifier int) error {
+	if a.cfg.RCON == nil {
+		return fmt.Errorf("seed status effect: RCON not configured for this agent")
+	}
+	normalized := normalizeItemName(effectName)
+	if _, err := a.cfg.RCON.Exec(ctx, fmt.Sprintf("effect give %s %s %d %d", a.cfg.Name, normalized, durationSeconds, amplifier)); err != nil {
+		return fmt.Errorf("effect give %s via RCON: %w", normalized, err)
+	}
+
+	deadline := time.Now().Add(seedSyncTimeout)
+	for {
+		if _, found := a.GetOwnActiveEffect(normalized); found {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("seed status effect: gave %s but it never synced to this bot's own tracked effects within %s", normalized, seedSyncTimeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(seedSyncPollInterval):
+		}
+	}
+}
+
 // elytraItemName/fireworkRocketItemName name the two items SeedElytra
 // cares about — kept as named constants here rather than inline literals
 // since this file references each of them twice.
