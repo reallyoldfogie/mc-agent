@@ -9,8 +9,8 @@ func TestAvoidProfileForKnownMobTypesReturnsTheirOwnProfile(t *testing.T) {
 	}{
 		{"ravager", avoidDangerProfile{SafeRadius: 10, VisibilityGated: true}},
 		{"vindicator", avoidDangerProfile{SafeRadius: 8, VisibilityGated: true}},
-		{"pillager", avoidDangerProfile{SafeRadius: 10, VisibilityGated: true}},
-		{"evoker", avoidDangerProfile{SafeRadius: 14, VisibilityGated: true}},
+		{"pillager", avoidDangerProfile{SafeRadius: 16, VisibilityGated: true}},
+		{"evoker", avoidDangerProfile{SafeRadius: 20, VisibilityGated: true}},
 		{"vex", avoidDangerProfile{SafeRadius: 8, VisibilityGated: false}},
 		{"warden", avoidDangerProfile{SafeRadius: 16, VisibilityGated: false}},
 	}

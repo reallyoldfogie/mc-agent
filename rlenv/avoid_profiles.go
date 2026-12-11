@@ -31,19 +31,56 @@ type avoidDangerProfile struct {
 // assumed to help, per plan 27's own resolved design.
 var defaultAvoidProfile = avoidDangerProfile{SafeRadius: 12, VisibilityGated: true}
 
-// avoidProfiles holds starting values only, not tuned - the same
-// "data-lookup/tuning task for implementation time" plan 27's own resolved
-// design deliberately leaves open rather than pinning exact numbers on
-// paper. Keyed by the same normalized (lowercase, no "minecraft:" prefix)
+// avoidProfiles' SafeRadius/VisibilityGated values below are each grounded
+// in that mob type's own decompiled vanilla attack/cast-range source
+// (../mc-data-gen/extractedSrc/1.21.11/, same source and confidence level
+// plan 27's own "Resolved design" section used for the Warden's 16-block
+// vibration range) - not arbitrary placeholders, picked 2026-12-10. What
+// this still isn't: validated against real training behavior. Plan 27's
+// own "data-lookup/tuning task for implementation time" note still holds
+// in that narrower sense - these are the starting values that task starts
+// from, not a claim that they're already the right numbers for a trained
+// policy. Keyed by the same normalized (lowercase, no "minecraft:" prefix)
 // type-name string avoidProfileFor produces.
 var avoidProfiles = map[string]avoidDangerProfile{
-	"ravager":    {SafeRadius: 10, VisibilityGated: true},
+	// ravager: melee only (goalSelector just adds MeleeAttackGoal;
+	// RavagerEntity.getAttackBox only contracts the hitbox by 0.05, no
+	// reach change) - true reach is MobEntity.ATTACK_RANGE (sqrt(2.04)-0.6
+	// ≈ 0.83 blocks) added to both bodies' own half-widths, roughly 2
+	// blocks center-to-center for a ravager-sized body. 10 is a generous
+	// margin over that, sized for its speed/charge closing distance and
+	// the attack's own stun effect (expensive to eat even once).
+	"ravager": {SafeRadius: 10, VisibilityGated: true},
+	// vindicator: melee only (plain MeleeAttackGoal, no override) - same
+	// ATTACK_RANGE-derived reach as ravager above but a player-sized body,
+	// so true reach is smaller (~1.4 blocks). 8 keeps a comparable margin.
 	"vindicator": {SafeRadius: 8, VisibilityGated: true},
-	"pillager":   {SafeRadius: 10, VisibilityGated: true}, // ranged, wider than melee
-	"evoker":     {SafeRadius: 14, VisibilityGated: true}, // fang-cast range exceeds melee; plan 27's own stated simplification (uniform radius, not true line geometry)
-	"vex":        {SafeRadius: 8, VisibilityGated: false}, // clips through walls
+	// pillager: CrossbowAttackGoal's own 8.0F constructor argument
+	// (PillagerEntity.initGoals) only gates when it approaches/retreats to
+	// re-range itself - CrossbowAttackGoal.tick()'s actual shootAt call
+	// fires once READY_TO_ATTACK and visible, with no distance check at
+	// all, so no flat distance is genuinely safe while visible. 16 (not a
+	// tighter melee-scale number) matches rlenv.DefaultConfig's own
+	// AvoidRadius search default - the shaping cutoff is sized to "as far
+	// as the episode looks for it," not to the attack's own range, since
+	// the attack has no such cap.
+	"pillager": {SafeRadius: 16, VisibilityGated: true},
+	// evoker: EvokerEntity.ConjureFangsGoal.castSpell's own "far" branch
+	// (target >= 3 blocks away) spawns 16 fangs at distance
+	// `1.25 * (i + 1)` for i in 0..15 along the straight line toward the
+	// target, so the line's own maximum reach from the evoker is exactly
+	// 1.25 * 16 = 20.0 blocks - not a guess, the literal source constant.
+	// Still plan 27's own stated simplification (a uniform radius, not the
+	// fang line's true 1-D geometry).
+	"evoker": {SafeRadius: 20, VisibilityGated: true},
+	// vex: ChargeTargetGoal's own tick() only calls tryAttack on an actual
+	// bounding-box intersection - melee only, same as ravager/vindicator,
+	// just non-visibility-gated because it clips through walls to close
+	// that short reach unexpectedly (VexEntity has no custom attack range
+	// of its own). 8 matches vindicator's own melee-reach margin.
+	"vex": {SafeRadius: 8, VisibilityGated: false},
 	// warden: 16-block vibration-listener range (VibrationCallback.RANGE,
-	// plan 27's gap-3 resolution), wall-indifferent like the Vex entry
+	// plan 27's gap-3 resolution), wall-indifferent like the vex entry
 	// above but for an unrelated reason (vibration, not wall-clipping).
 	// Phase B2 - EntityMetadataKeyWardenAnger (models/metadata_keys.go) is
 	// live-confirmed, so this entry is no longer blocked the way the prior
