@@ -438,6 +438,28 @@ type Config struct {
 	// episode that already configures Config.CombatTargetMobType.
 	CombatIncludeNeutral bool
 
+	// TrialSpawnerSearchRadius, if > 0, tracks the nearest visible
+	// minecraft:trial_spawner block's own trial_spawner_state blockstate
+	// property (FindVisibleBlock, see refreshTrialSpawnerTarget) for the
+	// wave-clearing task kind — docs/plans/28-trial-chamber-readiness.md
+	// (local to mc-rsi-trainer, untracked), gap 1. Deliberately doesn't
+	// gate or replace ActionCombat/CombatTargetMobType at all: a trial
+	// spawner's own waves are cleared by ordinary combat against
+	// whatever CombatTargetMobType that same episode already configures
+	// — refreshCombatTarget already re-resolves the nearest visible
+	// instance every single refresh (Reset and every Step), which is
+	// exactly the "re-target nearest living hostile each refresh, not
+	// sticky to one entity ID" loop the plan's own "Resolved design"
+	// section calls for, with zero changes needed to combat's own
+	// machinery. This field only adds the orthogonal, read-only signal
+	// (and reward.go's trialSpawnerClearRewardBonus) needed to know when
+	// every wave is actually done: a trial spawner's own
+	// trial_spawner_state reaching "cooldown" means the fight succeeded,
+	// not "this entity died" (which combatRewardBonus already pays per
+	// kill, regardless of this field). <= 0 (the default) means this
+	// Environment instance doesn't track one at all.
+	TrialSpawnerSearchRadius int
+
 	// AvoidTargetMobType names the hostile mob type an avoid episode
 	// tracks (docs/plans/27-stealth-avoidance-task-kind.md, local to
 	// mc-rsi-trainer and untracked) - the kind's own mirror of
@@ -1037,6 +1059,10 @@ type TaskOverride struct {
 	CombatIncludePlayers bool
 	// CombatIncludeNeutral is Config.CombatIncludeNeutral for this episode.
 	CombatIncludeNeutral bool
+
+	// TrialSpawnerSearchRadius is Config.TrialSpawnerSearchRadius for
+	// this episode.
+	TrialSpawnerSearchRadius int
 
 	// AvoidTargetMobType is Config.AvoidTargetMobType for this episode.
 	AvoidTargetMobType string

@@ -153,6 +153,16 @@ type Environment struct {
 	vaultVisible           bool
 	vaultState             string
 
+	// trialSpawnerX/Y/Z/trialSpawnerVisible/trialSpawnerState mirror
+	// vaultX/Y/Z/vaultVisible/vaultState's exact shape, for a visible
+	// minecraft:trial_spawner block's own trial_spawner_state instead of
+	// a vault's vault_state (see refreshTrialSpawnerTarget) -
+	// docs/plans/28-trial-chamber-readiness.md (local to mc-rsi-trainer
+	// and untracked), gap 1.
+	trialSpawnerX, trialSpawnerY, trialSpawnerZ float64
+	trialSpawnerVisible                         bool
+	trialSpawnerState                           string
+
 	// timeOfDayTicks/timeOfDayKnown and sleepWindowActive cache the
 	// world's current time of day and whether it currently falls inside
 	// vanilla's own sleep-allowed window (see refreshSleepTarget) -
@@ -824,6 +834,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 		e.cfg.CombatRadius = override.CombatRadius
 		e.cfg.CombatIncludePlayers = override.CombatIncludePlayers
 		e.cfg.CombatIncludeNeutral = override.CombatIncludeNeutral
+		e.cfg.TrialSpawnerSearchRadius = override.TrialSpawnerSearchRadius
 		e.cfg.AvoidTargetMobType = override.AvoidTargetMobType
 		e.cfg.AvoidRadius = override.AvoidRadius
 		e.cfg.AvoidSurviveSteps = override.AvoidSurviveSteps
@@ -1002,6 +1013,9 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	if err := e.refreshVaultTarget(ctx); err != nil {
 		return rl.Observation{}, err
 	}
+	if err := e.refreshTrialSpawnerTarget(ctx); err != nil {
+		return rl.Observation{}, err
+	}
 	e.refreshDimension()
 	if err := e.refreshMineBuriedExistence(ctx); err != nil {
 		return rl.Observation{}, err
@@ -1050,7 +1064,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	wardenAnger, wardenRoaring, wardenApplicable := e.wardenAngerAndPose()
 	heardWardenX, heardWardenY, heardWardenZ, heardWardenAge, heardWardenKnown := e.heardWardenSoundNow()
 	lodestoneX, lodestoneY, lodestoneZ, lodestoneSameDimension, lodestoneKnown := e.lodestoneTargetNow()
-	obs := buildObservation(x, y, z, yaw, pitch, resetGoalX, resetGoalY, resetGoalZ, health, food, saturation, healthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, e.goToTargetActive(), e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", wardenAnger, wardenRoaring, wardenApplicable, heardWardenX, heardWardenY, heardWardenZ, heardWardenAge, heardWardenKnown, lodestoneX, lodestoneY, lodestoneZ, lodestoneSameDimension, lodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0)
+	obs := buildObservation(x, y, z, yaw, pitch, resetGoalX, resetGoalY, resetGoalZ, health, food, saturation, healthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, e.goToTargetActive(), e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", wardenAnger, wardenRoaring, wardenApplicable, heardWardenX, heardWardenY, heardWardenZ, heardWardenAge, heardWardenKnown, lodestoneX, lodestoneY, lodestoneZ, lodestoneSameDimension, lodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0, e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible, e.cfg.TrialSpawnerSearchRadius > 0)
 	// Seed Config.StuckTimeout's baseline with this episode's starting
 	// observation, not nil — a bot that's already idle from the very first
 	// Step (nothing moved it since Reset) should count toward the timeout
@@ -2813,6 +2827,41 @@ func (e *Environment) refreshVaultTarget(ctx context.Context) error {
 	return nil
 }
 
+// trialSpawnerBlockName is the exact block refreshTrialSpawnerTarget
+// searches for - docs/plans/28-trial-chamber-readiness.md (local to
+// mc-rsi-trainer, untracked), gap 1.
+const trialSpawnerBlockName = "minecraft:trial_spawner"
+
+// refreshTrialSpawnerTarget mirrors refreshVaultTarget's exact shape,
+// tracking a minecraft:trial_spawner block's own trial_spawner_state
+// instead of a vault's vault_state: a safe no-op (trialSpawnerVisible
+// left false, trialSpawnerState cleared) when
+// Config.TrialSpawnerSearchRadius <= 0 (see its own doc comment).
+// Deliberately read-only - unlike refreshVaultTarget, nothing in this
+// package ever dispatches an action keyed to this block; the wave is
+// cleared by ordinary ActionCombat against whatever CombatTargetMobType
+// the episode already configures (see Config.TrialSpawnerSearchRadius's
+// own doc comment for why combat's existing per-refresh retargeting
+// already does the job unmodified).
+func (e *Environment) refreshTrialSpawnerTarget(ctx context.Context) error {
+	if e.cfg.TrialSpawnerSearchRadius <= 0 {
+		e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible, e.trialSpawnerState = 0, 0, 0, false, ""
+		return nil
+	}
+	x, y, z, found, err := e.agent.FindVisibleBlock(ctx, trialSpawnerBlockName, e.cfg.TrialSpawnerSearchRadius)
+	if err != nil {
+		return fmt.Errorf("rlenv: resolving trial spawner target: %w", err)
+	}
+	e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible = x, y, z, found
+	e.trialSpawnerState = ""
+	if found {
+		if props, loaded := e.agent.GetBlockPropertiesAt(int(x), int(y), int(z)); loaded {
+			e.trialSpawnerState = props["trial_spawner_state"]
+		}
+	}
+	return nil
+}
+
 // vanillaSleepWindowStart/End are the Time-of-day tick bounds (0-23999,
 // see models.World.GetTimeOfDay's own doc comment) within which vanilla
 // allows a player to enter a bed - minecraft.wiki/w/Daylight_cycle's own
@@ -3056,6 +3105,10 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	// state comparison alone, without needing to know whether it was
 	// visible last step too.
 	prevVaultState := e.vaultState
+	// prevTrialSpawnerState backs trialSpawnerClearRewardBonus's own
+	// reward check (see trialSpawnerClearedThisStep below) - same
+	// reasoning as prevVaultState immediately above.
+	prevTrialSpawnerState := e.trialSpawnerState
 
 	if shouldDispatch {
 		// fromPos is where the bot stood right before issuing this
@@ -3721,6 +3774,9 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	if err := e.refreshVaultTarget(ctx); err != nil {
 		return rl.StepResult{}, err
 	}
+	if err := e.refreshTrialSpawnerTarget(ctx); err != nil {
+		return rl.StepResult{}, err
+	}
 	// sleptThroughNight: the time of day jumped backward from within the
 	// vanilla sleep-allowed window - see sleptThroughNightBonus's own doc
 	// comment (reward.go) for why a backward jump specifically, not just
@@ -3793,6 +3849,21 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		reward += vaultRewardBonus
 		done = true
 		doneReason = "vault_unlocked"
+	}
+	// trialSpawnerClearedThisStep mirrors vaultUnlockedThisStep's own
+	// shape exactly, judging the trial spawner's own trial_spawner_state
+	// reaching "cooldown" - the plan's own chosen success signal (every
+	// wave spawned, every spawned mob dead, and the reward-ejection
+	// ritual fully played out - see TrialSpawnerState.java's own state
+	// machine, traced in docs/plans/28-trial-chamber-readiness.md),
+	// deliberately NOT "this entity died" (combatRewardBonus already
+	// pays that, independently, per kill).
+	trialSpawnerClearedThisStep := e.trialSpawnerVisible &&
+		prevTrialSpawnerState != "cooldown" && e.trialSpawnerState == "cooldown"
+	if trialSpawnerClearedThisStep {
+		reward += trialSpawnerClearRewardBonus
+		done = true
+		doneReason = "trial_spawner_cleared"
 	}
 	if err := e.refreshPickupTarget(ctx); err != nil {
 		return rl.StepResult{}, err
@@ -3918,7 +3989,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	stepWardenAnger, stepWardenRoaring, stepWardenApplicable := e.wardenAngerAndPose()
 	stepHeardWardenX, stepHeardWardenY, stepHeardWardenZ, stepHeardWardenAge, stepHeardWardenKnown := e.heardWardenSoundNow()
 	stepLodestoneX, stepLodestoneY, stepLodestoneZ, stepLodestoneSameDimension, stepLodestoneKnown := e.lodestoneTargetNow()
-	obs := buildObservation(x, y, z, yaw, pitch, goalX, goalY, goalZ, newHealth, food, saturation, newHealthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, gotoActive, e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", stepWardenAnger, stepWardenRoaring, stepWardenApplicable, stepHeardWardenX, stepHeardWardenY, stepHeardWardenZ, stepHeardWardenAge, stepHeardWardenKnown, stepLodestoneX, stepLodestoneY, stepLodestoneZ, stepLodestoneSameDimension, stepLodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0)
+	obs := buildObservation(x, y, z, yaw, pitch, goalX, goalY, goalZ, newHealth, food, saturation, newHealthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, gotoActive, e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", stepWardenAnger, stepWardenRoaring, stepWardenApplicable, stepHeardWardenX, stepHeardWardenY, stepHeardWardenZ, stepHeardWardenAge, stepHeardWardenKnown, stepLodestoneX, stepLodestoneY, stepLodestoneZ, stepLodestoneSameDimension, stepLodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0, e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible, e.cfg.TrialSpawnerSearchRadius > 0)
 
 	// Config.StuckTimeout: force the episode done once too many consecutive
 	// Steps have reproduced the exact same observation — see its doc

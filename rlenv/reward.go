@@ -250,6 +250,27 @@ const (
 	// untracked), gap 3.
 	vaultRewardBonus float32 = 10.0
 
+	// trialSpawnerClearRewardBonus is added once, the step the trial
+	// spawner Environment.refreshTrialSpawnerTarget is tracking
+	// (e.trialSpawnerState) is observed to transition into "cooldown" -
+	// vanilla's own signal that every wave was spawned, every spawned
+	// mob died, and the reward-ejection ritual fully played out
+	// (TrialSpawnerState.java's own state machine). Deliberately
+	// independent of combatRewardBonus, which already pays per kill
+	// regardless of this field: this bonus is for finishing the whole
+	// encounter, the way sleptThroughNightBonus rewards completing the
+	// whole night, not just surviving one hit. Same magnitude/philosophy
+	// as every other one-shot task-accomplished bonus in this file. Like
+	// lightPortalRewardBonus/vaultRewardBonus (and unlike
+	// portalRewardBonus/sleptThroughNightBonus), this one IS effectively
+	// gated by Config.TrialSpawnerSearchRadius: there's no
+	// trial_spawner_state value to compare against unless this
+	// Environment is actually tracking one (see
+	// Config.TrialSpawnerSearchRadius's own doc comment).
+	// docs/plans/28-trial-chamber-readiness.md (local to mc-rsi-trainer,
+	// untracked), gap 1.
+	trialSpawnerClearRewardBonus float32 = 10.0
+
 	// fetchRememberedRewardBonus is added once, the step an actual
 	// InventoryCount increase on Config.PlaceTargetItem is observed while
 	// ChainStage == 0 — judged from real world state (see

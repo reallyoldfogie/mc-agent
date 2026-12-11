@@ -574,19 +574,44 @@ import (
 //	index 119: goalVaultActive — 1.0 if Config.UnlockVaultSearchRadius >
 //	          0, 0.0 otherwise. Same role as goalPortalActive above.
 //
+//	index 120: trialSpawnerDx — nearest visible
+//	          minecraft:trial_spawner (LiveAgent.FindVisibleBlock
+//	          (trialSpawnerBlockName, ...), see refreshTrialSpawnerTarget)
+//	          minus current X (blocks); 0 if not visible/not configured.
+//	          Mirrors vaultDx's exact shape — docs/plans/
+//	          28-trial-chamber-readiness.md (local to mc-rsi-trainer and
+//	          untracked), gap 1.
+//	index 121: trialSpawnerDy — same, Y.
+//	index 122: trialSpawnerDz — same, Z.
+//	index 123: trialSpawnerVisible — 1.0 if
+//	          Config.TrialSpawnerSearchRadius > 0 and a visible trial
+//	          spawner was found this step (Environment.trialSpawnerVisible,
+//	          see refreshTrialSpawnerTarget), 0.0 otherwise. Gates
+//	          trialSpawnerDx/Dy/Dz — unlike vaultVisible/portalVisible,
+//	          does NOT double as any action's legality/mask condition:
+//	          this task has no action of its own (wave-clearing is
+//	          ordinary ActionCombat), see Config.TrialSpawnerSearchRadius's
+//	          own doc comment.
+//	index 124: goalTrialSpawnerActive — 1.0 if
+//	          Config.TrialSpawnerSearchRadius > 0, 0.0 otherwise. Same
+//	          role as goalVaultActive above.
+//
 // Indices 97-101 are new relative to the 97-length observation every
 // policy checkpointed before Phase B was trained against; indices 102-108
 // are new again relative to that 102-length observation, for Phase B2;
 // indices 109-113 are new again relative to that 109-length observation,
 // for gap 4's compass/lodestone support; indices 114-119 are new again
 // relative to that 114-length observation, for plan 28's vault-unlocking
-// task kind — no exception from this length's own rule, and additionally
-// zero for every existing config even after upgrading, since vaultDx/Dy/
-// Dz/vaultVisible/goalVaultActive all depend on
-// Config.UnlockVaultSearchRadius, which defaults to 0 (vaultKeyHeld reads
-// whatever's actually held, same as avoidHeardWarden*/lodestone* above,
-// and stays zero unless a trial key is actually held).
-const observationSize = 120
+// task kind; indices 120-124 are new again relative to that 120-length
+// observation, for plan 28's wave-clearing task kind — no exception from
+// this length's own rule, and additionally zero for every existing config
+// even after upgrading, since vaultDx/Dy/Dz/vaultVisible/goalVaultActive
+// and trialSpawnerDx/Dy/Dz/trialSpawnerVisible/goalTrialSpawnerActive all
+// depend on Config.UnlockVaultSearchRadius/Config.TrialSpawnerSearchRadius,
+// which both default to 0 (vaultKeyHeld reads whatever's actually held,
+// same as avoidHeardWarden*/lodestone* above, and stays zero unless a
+// trial key is actually held).
+const observationSize = 125
 
 // NormalizedObservation's scales (Config.NormalizeObservation): every feature
 // divided by the largest magnitude it normally takes, so they all land near
@@ -617,7 +642,7 @@ const (
 // 14-16). yaw/pitch are float64 to match models.Position.GetPosition's
 // return type; every feature in Values is float32 regardless
 // (rl.Observation's contract).
-func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool, avoidX, avoidY, avoidZ float64, avoidVisible, avoidActive bool, wardenAnger int32, wardenRoaring, wardenApplicable bool, heardWardenX, heardWardenY, heardWardenZ, heardWardenAgeSeconds float64, heardWardenKnown bool, lodestoneX, lodestoneY, lodestoneZ float64, lodestoneSameDimension, lodestoneKnownIn bool, vaultX, vaultY, vaultZ float64, vaultVisible, vaultKeyHeld, vaultActive bool) rl.Observation {
+func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool, avoidX, avoidY, avoidZ float64, avoidVisible, avoidActive bool, wardenAnger int32, wardenRoaring, wardenApplicable bool, heardWardenX, heardWardenY, heardWardenZ, heardWardenAgeSeconds float64, heardWardenKnown bool, lodestoneX, lodestoneY, lodestoneZ float64, lodestoneSameDimension, lodestoneKnownIn bool, vaultX, vaultY, vaultZ float64, vaultVisible, vaultKeyHeld, vaultActive bool, trialSpawnerX, trialSpawnerY, trialSpawnerZ float64, trialSpawnerVisible, trialSpawnerActive bool) rl.Observation {
 	known := float32(0)
 	if healthKnown {
 		known = 1
@@ -705,6 +730,10 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 	vaultDx, vaultDy, vaultDz, vaultVisibleFlag := float32(0), float32(0), float32(0), float32(0)
 	if vaultVisible {
 		vaultDx, vaultDy, vaultDz, vaultVisibleFlag = float32(vaultX-x), float32(vaultY-y), float32(vaultZ-z), 1
+	}
+	trialSpawnerDx, trialSpawnerDy, trialSpawnerDz, trialSpawnerVisibleFlag := float32(0), float32(0), float32(0), float32(0)
+	if trialSpawnerVisible {
+		trialSpawnerDx, trialSpawnerDy, trialSpawnerDz, trialSpawnerVisibleFlag = float32(trialSpawnerX-x), float32(trialSpawnerY-y), float32(trialSpawnerZ-z), 1
 	}
 	creeperDx, creeperDy, creeperDz, creeperVisibleFlag := float32(0), float32(0), float32(0), float32(0)
 	if creeperVisible {
@@ -857,6 +886,11 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 				vaultVisibleFlag,
 				boolToFloat32(vaultKeyHeld),
 				boolToFloat32(vaultActive),
+				trialSpawnerDx / obsDistanceScale,
+				trialSpawnerDy / obsDistanceScale,
+				trialSpawnerDz / obsDistanceScale,
+				trialSpawnerVisibleFlag,
+				boolToFloat32(trialSpawnerActive),
 			},
 		}
 	}
@@ -982,6 +1016,11 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 			vaultVisibleFlag,
 			boolToFloat32(vaultKeyHeld),
 			boolToFloat32(vaultActive),
+			trialSpawnerDx,
+			trialSpawnerDy,
+			trialSpawnerDz,
+			trialSpawnerVisibleFlag,
+			boolToFloat32(trialSpawnerActive),
 		},
 	}
 }

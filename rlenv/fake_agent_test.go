@@ -77,6 +77,16 @@ type fakeAgent struct {
 	unlockVaultAtErr         error
 	unlockVaultAtCalls       []models.V3
 
+	// Trial spawner simulation: trialSpawnerBlockFound/X/Y/Z is what
+	// FindVisibleBlock reports for blockName=="minecraft:trial_spawner" -
+	// its own dedicated branch, mirroring vaultBlockFound's own above.
+	// Its trial_spawner_state value is read via the same shared
+	// blockProperties map (keyed by position, not by which block kind it
+	// is), docs/plans/28-trial-chamber-readiness.md gap 1.
+	trialSpawnerBlockFound                 bool
+	trialSpawnerBlockX, trialSpawnerBlockY float64
+	trialSpawnerBlockZ                     float64
+
 	// Portal frame simulation: frame/frameFound is what FindPortalFrame
 	// reports; lightPortalFrameErr, if set, is what LightPortalFrame
 	// returns instead of succeeding (simulating the ignition never
@@ -1392,6 +1402,12 @@ func (f *fakeAgent) FindVisibleBlock(_ context.Context, blockName string, radius
 			return 0, 0, 0, false, nil
 		}
 		return f.vaultBlockX, f.vaultBlockY, f.vaultBlockZ, true, nil
+	}
+	if blockName == "minecraft:trial_spawner" {
+		if !f.trialSpawnerBlockFound {
+			return 0, 0, 0, false, nil
+		}
+		return f.trialSpawnerBlockX, f.trialSpawnerBlockY, f.trialSpawnerBlockZ, true, nil
 	}
 	if blockName == "minecraft:crafting_table" {
 		// Handled before the chainBlocks/chainBlocksHidden branch below,

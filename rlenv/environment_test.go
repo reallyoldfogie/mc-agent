@@ -81,13 +81,15 @@ func TestObservationSizeAndActionSpace(t *testing.T) {
 	// lodestoneKnown/SameDimension/Dx/Dy/Dz, added by that same plan's
 	// gap 4; 114-119 are vaultDx/Dy/Dz/vaultVisible/vaultKeyHeld/
 	// goalVaultActive, added by docs/plans/28-trial-chamber-readiness.md
-	// (local/untracked) gap 3 — see observation.go's own doc comment on
+	// (local/untracked) gap 3; 120-124 are trialSpawnerDx/Dy/Dz/
+	// trialSpawnerVisible/goalTrialSpawnerActive, added by that same
+	// plan's gap 1 — see observation.go's own doc comment on
 	// observationSize for the full layout. This exact value is also what
 	// makes cmd/rl-train's EnvironmentID ("mc-agent-rlenv:actions=%d:obs=%d")
 	// automatically reject an old checkpoint trained against a shorter
 	// observation.
-	if got := env.ObservationSize(); got != 120 {
-		t.Fatalf("ObservationSize() = %d, want 120", got)
+	if got := env.ObservationSize(); got != 125 {
+		t.Fatalf("ObservationSize() = %d, want 125", got)
 	}
 	if got := env.ActionSpace(); got != rlenv.NumActions {
 		t.Fatalf("ActionSpace() = %d, want %d", got, rlenv.NumActions)
