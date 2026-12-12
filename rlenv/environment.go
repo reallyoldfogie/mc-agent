@@ -835,6 +835,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 		e.cfg.CombatIncludePlayers = override.CombatIncludePlayers
 		e.cfg.CombatIncludeNeutral = override.CombatIncludeNeutral
 		e.cfg.TrialSpawnerSearchRadius = override.TrialSpawnerSearchRadius
+		e.cfg.SeedTrialOmenSeconds = override.SeedTrialOmenSeconds
 		e.cfg.AvoidTargetMobType = override.AvoidTargetMobType
 		e.cfg.AvoidRadius = override.AvoidRadius
 		e.cfg.AvoidSurviveSteps = override.AvoidSurviveSteps

@@ -217,6 +217,7 @@ type fakeAgent struct {
 	seedNearbyBlockCalls      []seedNearbyBlockCall
 	seedCraftIngredientsCalls []string
 	seedGiveItemCalls         []seedGiveItemCall
+	seedStatusEffectCalls     []seedStatusEffectCall
 	seedErr                   error
 
 	// Teleport simulation (rlenv.Config.ResetOrigin): records calls so
@@ -784,6 +785,12 @@ type seedNearbyBlockCall struct {
 type seedGiveItemCall struct {
 	itemName string
 	count    int
+}
+
+type seedStatusEffectCall struct {
+	effectName      string
+	durationSeconds int
+	amplifier       int
 }
 
 type teleportCall struct {
@@ -1629,6 +1636,15 @@ func (f *fakeAgent) SeedCraftIngredients(_ context.Context, itemName string) err
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.seedCraftIngredientsCalls = append(f.seedCraftIngredientsCalls, itemName)
+	return f.seedErr
+}
+
+func (f *fakeAgent) SeedStatusEffect(_ context.Context, effectName string, durationSeconds int, amplifier int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.seedStatusEffectCalls = append(f.seedStatusEffectCalls, seedStatusEffectCall{
+		effectName: effectName, durationSeconds: durationSeconds, amplifier: amplifier,
+	})
 	return f.seedErr
 }
 

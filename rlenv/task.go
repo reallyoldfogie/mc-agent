@@ -460,6 +460,24 @@ type Config struct {
 	// Environment instance doesn't track one at all.
 	TrialSpawnerSearchRadius int
 
+	// SeedTrialOmenSeconds, if > 0, seeds minecraft:trial_omen onto the
+	// bot for this many seconds every episode reset
+	// (docs/plans/28-trial-chamber-readiness.md, local to mc-rsi-trainer
+	// and untracked, gap 5) — the one genuinely new piece that section's
+	// own "Resolved design" calls for: a nearby trial spawner turns
+	// ominous only once it detects a player carrying this effect
+	// (TrialSpawnerData.java's findPlayerWithOmen, source-confirmed),
+	// which otherwise never happens in training (nothing else grants
+	// it). Orthogonal to TrialSpawnerSearchRadius/CombatTargetMobType
+	// above: it only controls whether the *encounter itself* is the
+	// harder ominous variant, not how wave-clearing success is detected
+	// or rewarded — both already work identically either way, since
+	// trial_spawner_state's cooldown transition (this field's sibling
+	// above) doesn't distinguish ominous from normal. <= 0 (the
+	// default) means no episode-start seeding at all, so existing
+	// trial_spawner_clear episodes that never set this are unaffected.
+	SeedTrialOmenSeconds int
+
 	// AvoidTargetMobType names the hostile mob type an avoid episode
 	// tracks (docs/plans/27-stealth-avoidance-task-kind.md, local to
 	// mc-rsi-trainer and untracked) - the kind's own mirror of
@@ -1063,6 +1081,8 @@ type TaskOverride struct {
 	// TrialSpawnerSearchRadius is Config.TrialSpawnerSearchRadius for
 	// this episode.
 	TrialSpawnerSearchRadius int
+	// SeedTrialOmenSeconds is Config.SeedTrialOmenSeconds for this episode.
+	SeedTrialOmenSeconds int
 
 	// AvoidTargetMobType is Config.AvoidTargetMobType for this episode.
 	AvoidTargetMobType string

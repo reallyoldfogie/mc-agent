@@ -321,6 +321,20 @@ func DefaultEpisodeSeeder(ctx context.Context, agent SeedAgent, cfg Config) erro
 			}
 		}
 	}
+	if cfg.SeedTrialOmenSeconds > 0 {
+		// Optional, same pattern as the other task branches above
+		// (docs/plans/28-trial-chamber-readiness.md, local to
+		// mc-rsi-trainer and untracked, gap 5). Amplifier 0: the trial
+		// spawner's own ominous check is a plain hasStatusEffect test
+		// (TrialSpawnerData.java's findPlayerWithOmen,
+		// source-confirmed), not amplifier-sensitive, so there's no
+		// reason to seed anything above the base level.
+		if omenSeeder, ok := agent.(TrialOmenSeedAgent); ok {
+			if err := omenSeeder.SeedStatusEffect(ctx, trialOmenEffectName, cfg.SeedTrialOmenSeconds, 0); err != nil {
+				return fmt.Errorf("seeding trial omen: %w", err)
+			}
+		}
+	}
 	if cfg.ChainStage == 0 && cfg.PlaceTargetItem != "" {
 		// ToolSeedAgent is the base SeedAgent's own optional capability
 		// already used for Config.MineRequiredTool — reused as-is, no new
@@ -414,6 +428,28 @@ type VaultKeySeedAgent interface {
 	// SeedVaultKey ensures the bot has a trial key and has it equipped —
 	// see agent.SeedVaultKey's own doc comment.
 	SeedVaultKey(ctx context.Context) error
+}
+
+// trialOmenEffectName is the status effect Config.SeedTrialOmenSeconds
+// seeds — source-confirmed (TrialSpawnerData.java's findPlayerWithOmen)
+// as what a nearby trial spawner actually checks a player for, distinct
+// from the broader minecraft:bad_omen used for raids (which that same
+// method also accepts, but only by first converting it to this effect -
+// seeding this one directly skips that indirection).
+const trialOmenEffectName = "minecraft:trial_omen"
+
+// TrialOmenSeedAgent is the optional capability a SeedTrialOmenSeconds
+// episode needs (docs/plans/28-trial-chamber-readiness.md, local to
+// mc-rsi-trainer and untracked, gap 5): applying an arbitrary status
+// effect via RCON. Deliberately the same generic shape as
+// agent.SeedStatusEffect itself, not a trial-omen-specific method -
+// nothing here needs a narrower capability than that function already
+// is.
+type TrialOmenSeedAgent interface {
+	// SeedStatusEffect applies effectName to the bot for durationSeconds
+	// at amplifier, and waits for it to sync — see
+	// agent.SeedStatusEffect's own doc comment.
+	SeedStatusEffect(ctx context.Context, effectName string, durationSeconds int, amplifier int) error
 }
 
 // CombatSeedAgent is the optional capability a Combat episode needs
