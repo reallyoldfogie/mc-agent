@@ -1113,6 +1113,22 @@ type TaskOverride struct {
 	// FollowTargetPlayerName is Config.FollowTargetPlayerName for this
 	// episode.
 	FollowTargetPlayerName string
+
+	// ResetOrigin is Config.ResetOrigin for this episode. nil means "use
+	// Config's own base ResetOrigin" (every other field's zero value
+	// already means "this task is inactive," but Config.ResetOrigin can
+	// be legitimately unset too, so nil here can't double as "disable
+	// it" - it means "no override, defer to Config" instead). Setting
+	// this never mutates Config.ResetOrigin itself, only this one
+	// episode's effective teleport target - a later episode whose
+	// override leaves it nil still falls back to the bot's own normal
+	// working area, not whatever the last override happened to set.
+	// Exists for a TaskSelector that needs a *different* reset
+	// destination for specific tasks within an otherwise shared-working-
+	// area curriculum (e.g. a pool of real, generated structures a
+	// subset of task kinds should visit) - see resetAttempt's own doc
+	// comment for exactly where this is read.
+	ResetOrigin *[3]float64
 }
 
 // DefaultConfig returns reasonable production defaults; TargetOffset must

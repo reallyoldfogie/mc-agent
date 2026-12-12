@@ -3,6 +3,7 @@ package rlenv_test
 import (
 	"context"
 	"errors"
+	"math/rand"
 	"testing"
 	"time"
 
@@ -3593,6 +3594,83 @@ func TestResetDoesNotClearAvoidMobWhenUnconfigured(t *testing.T) {
 	}
 }
 
+// TestResetClearsPreviousEpisodeAvoidMobDespiteTaskSelectorOverride is the
+// regression test for resetAttempt's own reordering (TaskSelector now runs
+// before, not after, the cleanup steps - see its doc comment): clearAvoidMob
+// must still clean up episode N's AvoidTargetMobType on episode N+1's Reset,
+// even once TaskSelector's own override for episode N+1 has already
+// switched Config.AvoidTargetMobType to something else. Before the prev-
+// value threading this guards, moving TaskSelector earlier would have made
+// clearAvoidMob read the *new* episode's value instead, leaking episode N's
+// mob indefinitely - exactly the shared-server hazard that function's own
+// doc comment says it exists to prevent.
+func TestResetClearsPreviousEpisodeAvoidMobDespiteTaskSelectorOverride(t *testing.T) {
+	agent := &fakeEntitySeedAgent{fakeAgent: newFakeAgent(10, 64, 20)}
+	cfg := testConfig()
+	cfg.TaskSelector = func(episode int, _ *rand.Rand) rlenv.TaskOverride {
+		if episode == 0 {
+			return rlenv.TaskOverride{AvoidTargetMobType: "minecraft:warden"}
+		}
+		return rlenv.TaskOverride{AvoidTargetMobType: "minecraft:vindicator"}
+	}
+	env, err := rlenv.New(agent, actions.NewRegistry(), cfg)
+	if err != nil {
+		t.Fatalf("rlenv.New: %v", err)
+	}
+
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset (episode 0): %v", err)
+	}
+	if len(agent.clearEntitiesOfTypeCalls) != 0 {
+		t.Fatalf("episode 0 ClearEntitiesOfType calls = %d, want 0 (no previous episode to clean up)", len(agent.clearEntitiesOfTypeCalls))
+	}
+
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset (episode 1): %v", err)
+	}
+	if len(agent.clearEntitiesOfTypeCalls) != 1 {
+		t.Fatalf("episode 1 ClearEntitiesOfType calls = %d, want 1", len(agent.clearEntitiesOfTypeCalls))
+	}
+	if got := agent.clearEntitiesOfTypeCalls[0].mobType; got != "minecraft:warden" {
+		t.Fatalf("episode 1 cleanup mobType = %q, want minecraft:warden (episode 0's value, not vindicator - episode 1's own new override)", got)
+	}
+}
+
+// TestResetClearsPreviousEpisodeRideVehicleDespiteTaskSelectorOverride is
+// clearRideVehicle's own counterpart to the AvoidMob regression test above -
+// same reordering hazard, same fix.
+func TestResetClearsPreviousEpisodeRideVehicleDespiteTaskSelectorOverride(t *testing.T) {
+	agent := &fakeEntitySeedAgent{fakeAgent: newFakeAgent(10, 64, 20)}
+	cfg := testConfig()
+	cfg.TaskSelector = func(episode int, _ *rand.Rand) rlenv.TaskOverride {
+		if episode == 0 {
+			return rlenv.TaskOverride{RideVehicleType: "minecraft:horse"}
+		}
+		return rlenv.TaskOverride{RideVehicleType: "minecraft:pig"}
+	}
+	env, err := rlenv.New(agent, actions.NewRegistry(), cfg)
+	if err != nil {
+		t.Fatalf("rlenv.New: %v", err)
+	}
+
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset (episode 0): %v", err)
+	}
+	if len(agent.clearEntitiesOfTypeCalls) != 0 {
+		t.Fatalf("episode 0 ClearEntitiesOfType calls = %d, want 0 (no previous episode to clean up)", len(agent.clearEntitiesOfTypeCalls))
+	}
+
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset (episode 1): %v", err)
+	}
+	if len(agent.clearEntitiesOfTypeCalls) != 1 {
+		t.Fatalf("episode 1 ClearEntitiesOfType calls = %d, want 1", len(agent.clearEntitiesOfTypeCalls))
+	}
+	if got := agent.clearEntitiesOfTypeCalls[0].mobType; got != "minecraft:horse" {
+		t.Fatalf("episode 1 cleanup mobType = %q, want minecraft:horse (episode 0's value, not pig - episode 1's own new override)", got)
+	}
+}
+
 // TestResetFallsBackToPlainToolWhenAgentLacksEnchantedSupport confirms
 // Config.MineRequiredToolEnchantments never fails an episode just because
 // the agent in use doesn't implement rlenv.EnchantedToolSeedAgent — see
@@ -3730,6 +3808,41 @@ func TestResetTeleportsToConfiguredOrigin(t *testing.T) {
 	// — dx should read 5, not -5.
 	if got := obs.Values[0]; got != 5 {
 		t.Fatalf("post-teleport dx = %v, want 5 (target computed from post-teleport origin)", got)
+	}
+}
+
+// TestTaskOverrideResetOriginOverridesConfigResetOriginForOneEpisode
+// confirms TaskOverride.ResetOrigin takes over this episode's teleport
+// destination without permanently touching Config.ResetOrigin: episode 0's
+// override points elsewhere, episode 1 (whose override leaves ResetOrigin
+// nil) falls back to Config's own original base value, not whatever
+// episode 0 happened to set.
+func TestTaskOverrideResetOriginOverridesConfigResetOriginForOneEpisode(t *testing.T) {
+	agent := newFakeAgent(10, 0, 10)
+	cfg := testConfig()
+	base := [3]float64{0, 4, 0}
+	cfg.ResetOrigin = &base
+	chamberOrigin := [3]float64{100, 5, 100}
+	cfg.TaskSelector = func(episode int, _ *rand.Rand) rlenv.TaskOverride {
+		if episode == 0 {
+			return rlenv.TaskOverride{ResetOrigin: &chamberOrigin}
+		}
+		return rlenv.TaskOverride{}
+	}
+	env := newTestEnvironment(t, agent, cfg)
+
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset (episode 0): %v", err)
+	}
+	if len(agent.teleportCalls) != 1 || agent.teleportCalls[0] != (teleportCall{x: 100, y: 5, z: 100}) {
+		t.Fatalf("episode 0 teleportCalls = %v, want [{100 5 100}] (TaskOverride.ResetOrigin)", agent.teleportCalls)
+	}
+
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset (episode 1): %v", err)
+	}
+	if len(agent.teleportCalls) != 2 || agent.teleportCalls[1] != (teleportCall{x: 0, y: 4, z: 0}) {
+		t.Fatalf("episode 1 teleportCalls = %v, want second call {0 4 0} (falls back to Config.ResetOrigin, not permanently overridden by episode 0)", agent.teleportCalls)
 	}
 }
 

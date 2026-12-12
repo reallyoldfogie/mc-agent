@@ -695,30 +695,110 @@ func (e *Environment) Reset(ctx context.Context) (rl.Observation, error) {
 	return rl.Observation{}, fmt.Errorf("rlenv: Reset failed after %d attempt(s): %w", resetOuterRetryAttempts, lastErr)
 }
 
-// resetAttempt is Reset's single-attempt body. If Config.ResetOrigin is
-// set, it actually teleports the bot there first (see ResetAgent);
-// otherwise it falls back to TargetOffset's original workaround —
-// capturing wherever the bot currently is as this episode's origin and
-// posing a new target relative to it, without repositioning anything.
-// Either way, the posed target is then checked against
-// Config.ArrivalThreshold (see the Config.Jitter retry loop below) so an
-// episode never starts already "arrived" — see Config.Jitter's own doc
-// comment for why that's a real risk once jitter is in play, not a
-// hypothetical one. episodeIndex is Reset's own captured episode counter
-// (see its doc comment), passed through unchanged for Config.TaskSelector.
+// resetAttempt is Reset's single-attempt body. If Config.ResetOrigin (or
+// this episode's TaskOverride.ResetOrigin - see below) is set, it
+// actually teleports the bot there first (see ResetAgent); otherwise it
+// falls back to TargetOffset's original workaround — capturing wherever
+// the bot currently is as this episode's origin and posing a new target
+// relative to it, without repositioning anything. Either way, the posed
+// target is then checked against Config.ArrivalThreshold (see the
+// Config.Jitter retry loop below) so an episode never starts already
+// "arrived" — see Config.Jitter's own doc comment for why that's a real
+// risk once jitter is in play, not a hypothetical one. episodeIndex is
+// Reset's own captured episode counter (see its doc comment), passed
+// through unchanged for Config.TaskSelector.
+//
+// Config.TaskSelector now runs first, before any of the cleanup/
+// teleport steps below, not after them (its own override is also
+// applied immediately here) - moved for TaskOverride.ResetOrigin's own
+// sake: a per-episode reset destination has to be known before the
+// teleport it affects, not after. TaskSelector itself is a pure
+// func(episodeIndex, rng) with no Environment access, so moving its
+// *call* is free; the two things that actually depended on the old
+// ordering are clearRideVehicle/clearAvoidMob, which clean up the
+// *previous* episode's RideVehicleType/AvoidTargetMobType - prevRide/
+// prevAvoid below capture those values before the override overwrites
+// them, and are passed in explicitly so those two functions no longer
+// need to read e.cfg live at all.
 func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Observation, error) {
+	prevRideVehicleType, prevAvoidTargetMobType := e.cfg.RideVehicleType, e.cfg.AvoidTargetMobType
+
+	// activeResetOrigin is this episode's effective reset destination:
+	// TaskOverride.ResetOrigin if this episode's TaskSelector draw set
+	// one, otherwise Config's own base ResetOrigin unchanged. Never
+	// written back into e.cfg.ResetOrigin itself, so a later episode
+	// whose override leaves ResetOrigin nil still falls back to the
+	// bot's own normal working area rather than whatever a previous
+	// episode's override happened to set.
+	activeResetOrigin := e.cfg.ResetOrigin
+
+	if e.cfg.TaskSelector != nil {
+		override := e.cfg.TaskSelector(episodeIndex, e.rng)
+		e.cfg.GoToTargetDisabled = override.GoToTargetDisabled
+		e.cfg.ArriveSneaking = override.ArriveSneaking
+		e.cfg.TargetOffset = override.TargetOffset
+		e.cfg.MineTargetBlock = override.MineTargetBlock
+		e.cfg.MineSearchRadius = override.MineSearchRadius
+		e.cfg.MineRequiredTool = override.MineRequiredTool
+		e.cfg.MineRequiredToolEnchantments = override.MineRequiredToolEnchantments
+		e.cfg.MineTargetBuried = override.MineTargetBuried
+		e.cfg.MineBuriedExploreDepth = override.MineBuriedExploreDepth
+		e.cfg.MineBuriedExploreRadius = override.MineBuriedExploreRadius
+		e.cfg.UseMineTargetMemory = override.UseMineTargetMemory
+		e.cfg.SleepSearchRadius = override.SleepSearchRadius
+		e.cfg.PortalSearchRadius = override.PortalSearchRadius
+		e.cfg.LightPortalSearchRadius = override.LightPortalSearchRadius
+		e.cfg.UnlockVaultSearchRadius = override.UnlockVaultSearchRadius
+		e.cfg.CraftTargetItem = override.CraftTargetItem
+		e.cfg.CraftSearchRadius = override.CraftSearchRadius
+		e.cfg.SeedAtGoal = override.SeedAtGoal
+		e.cfg.CollectDrops = override.CollectDrops
+		e.cfg.ChainStage = override.ChainStage
+		e.cfg.ChainMineTargetBlock = override.ChainMineTargetBlock
+		e.cfg.EquipTargetItem = override.EquipTargetItem
+		e.cfg.PickupTargetItem = override.PickupTargetItem
+		e.cfg.PickupSearchRadius = override.PickupSearchRadius
+		e.cfg.PickupAnyItem = override.PickupAnyItem
+		e.cfg.PlaceTargetItem = override.PlaceTargetItem
+		e.cfg.PillarUpTargetItem = override.PillarUpTargetItem
+		e.cfg.FlyTargetOffset = override.FlyTargetOffset
+		e.cfg.FlyTargetActive = override.FlyTargetActive
+		e.cfg.FlyArrivalRadius = override.FlyArrivalRadius
+		e.cfg.RideVehicleType = override.RideVehicleType
+		e.cfg.RideSearchRadius = override.RideSearchRadius
+		e.cfg.CombatTargetMobType = override.CombatTargetMobType
+		e.cfg.CombatRadius = override.CombatRadius
+		e.cfg.CombatIncludePlayers = override.CombatIncludePlayers
+		e.cfg.CombatIncludeNeutral = override.CombatIncludeNeutral
+		e.cfg.TrialSpawnerSearchRadius = override.TrialSpawnerSearchRadius
+		e.cfg.SeedTrialOmenSeconds = override.SeedTrialOmenSeconds
+		e.cfg.AvoidTargetMobType = override.AvoidTargetMobType
+		e.cfg.AvoidRadius = override.AvoidRadius
+		e.cfg.AvoidSurviveSteps = override.AvoidSurviveSteps
+		e.cfg.CreeperGunpowderActive = override.CreeperGunpowderActive
+		e.cfg.CreeperGunpowderRadius = override.CreeperGunpowderRadius
+		e.cfg.SpearChargeTargetMobType = override.SpearChargeTargetMobType
+		e.cfg.SpearChargeRadius = override.SpearChargeRadius
+		e.cfg.MaceSmashTargetMobType = override.MaceSmashTargetMobType
+		e.cfg.MaceSmashRadius = override.MaceSmashRadius
+		e.cfg.FollowTargetPlayerName = override.FollowTargetPlayerName
+		if override.ResetOrigin != nil {
+			activeResetOrigin = override.ResetOrigin
+		}
+	}
+
 	e.cancelInflight()
 	e.dismountForReset()
 	e.stopSneakForReset()
-	e.clearRideVehicle(ctx)
-	e.clearAvoidMob(ctx)
+	e.clearRideVehicle(ctx, prevRideVehicleType)
+	e.clearAvoidMob(ctx, prevAvoidTargetMobType)
 	e.restoreMinedBlocks(ctx)
 	e.removeFarSeeded(ctx)
 	e.clearChainDrops(ctx)
 	if e.cfg.CloneAreaFrom != nil {
-		e.cloneArea(ctx)
+		e.cloneArea(ctx, activeResetOrigin)
 	} else {
-		e.clearArea(ctx)
+		e.clearArea(ctx, activeResetOrigin)
 	}
 	e.chainState, e.chainInv, e.chainTablePlaced, e.chainTableReachable, e.placedAt, e.placeAttempted = chainState{}, chainInventory{}, false, false, nil, false
 
@@ -728,12 +808,12 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	}
 	x, y, z := pos.X, pos.Y, pos.Z
 
-	if e.cfg.ResetOrigin != nil {
+	if activeResetOrigin != nil {
 		resetAgent, ok := e.agent.(ResetAgent)
 		if !ok {
 			return rl.Observation{}, errResetOriginRequiresResetAgent
 		}
-		origin := *e.cfg.ResetOrigin
+		origin := *activeResetOrigin
 		for i := range origin {
 			origin[i] = e.jitter(origin[i], i)
 		}
@@ -788,65 +868,6 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	e.buriedDepthBonusPaid = 0
 	e.mineBuriedExists = false
 	e.prevBlocksMinedCount = e.currentBlocksMinedCount()
-
-	// Config.TaskSelector: choose this episode's active task(s), if the
-	// caller opted in. Deliberately after the ResetOrigin teleport above
-	// (TaskSelector doesn't influence where the bot resets to) and before
-	// targetOffset is read just below (TaskSelector's TargetOffset override
-	// must be in place before that read, or GoToTarget episodes would still
-	// jitter/pose the stale pre-override target). See Config.TaskSelector's
-	// own doc comment for exactly which fields this mutates.
-	if e.cfg.TaskSelector != nil {
-		override := e.cfg.TaskSelector(episodeIndex, e.rng)
-		e.cfg.GoToTargetDisabled = override.GoToTargetDisabled
-		e.cfg.ArriveSneaking = override.ArriveSneaking
-		e.cfg.TargetOffset = override.TargetOffset
-		e.cfg.MineTargetBlock = override.MineTargetBlock
-		e.cfg.MineSearchRadius = override.MineSearchRadius
-		e.cfg.MineRequiredTool = override.MineRequiredTool
-		e.cfg.MineRequiredToolEnchantments = override.MineRequiredToolEnchantments
-		e.cfg.MineTargetBuried = override.MineTargetBuried
-		e.cfg.MineBuriedExploreDepth = override.MineBuriedExploreDepth
-		e.cfg.MineBuriedExploreRadius = override.MineBuriedExploreRadius
-		e.cfg.UseMineTargetMemory = override.UseMineTargetMemory
-		e.cfg.SleepSearchRadius = override.SleepSearchRadius
-		e.cfg.PortalSearchRadius = override.PortalSearchRadius
-		e.cfg.LightPortalSearchRadius = override.LightPortalSearchRadius
-		e.cfg.UnlockVaultSearchRadius = override.UnlockVaultSearchRadius
-		e.cfg.CraftTargetItem = override.CraftTargetItem
-		e.cfg.CraftSearchRadius = override.CraftSearchRadius
-		e.cfg.SeedAtGoal = override.SeedAtGoal
-		e.cfg.CollectDrops = override.CollectDrops
-		e.cfg.ChainStage = override.ChainStage
-		e.cfg.ChainMineTargetBlock = override.ChainMineTargetBlock
-		e.cfg.EquipTargetItem = override.EquipTargetItem
-		e.cfg.PickupTargetItem = override.PickupTargetItem
-		e.cfg.PickupSearchRadius = override.PickupSearchRadius
-		e.cfg.PickupAnyItem = override.PickupAnyItem
-		e.cfg.PlaceTargetItem = override.PlaceTargetItem
-		e.cfg.PillarUpTargetItem = override.PillarUpTargetItem
-		e.cfg.FlyTargetOffset = override.FlyTargetOffset
-		e.cfg.FlyTargetActive = override.FlyTargetActive
-		e.cfg.FlyArrivalRadius = override.FlyArrivalRadius
-		e.cfg.RideVehicleType = override.RideVehicleType
-		e.cfg.RideSearchRadius = override.RideSearchRadius
-		e.cfg.CombatTargetMobType = override.CombatTargetMobType
-		e.cfg.CombatRadius = override.CombatRadius
-		e.cfg.CombatIncludePlayers = override.CombatIncludePlayers
-		e.cfg.CombatIncludeNeutral = override.CombatIncludeNeutral
-		e.cfg.TrialSpawnerSearchRadius = override.TrialSpawnerSearchRadius
-		e.cfg.SeedTrialOmenSeconds = override.SeedTrialOmenSeconds
-		e.cfg.AvoidTargetMobType = override.AvoidTargetMobType
-		e.cfg.AvoidRadius = override.AvoidRadius
-		e.cfg.AvoidSurviveSteps = override.AvoidSurviveSteps
-		e.cfg.CreeperGunpowderActive = override.CreeperGunpowderActive
-		e.cfg.CreeperGunpowderRadius = override.CreeperGunpowderRadius
-		e.cfg.SpearChargeTargetMobType = override.SpearChargeTargetMobType
-		e.cfg.SpearChargeRadius = override.SpearChargeRadius
-		e.cfg.MaceSmashTargetMobType = override.MaceSmashTargetMobType
-		e.cfg.MaceSmashRadius = override.MaceSmashRadius
-		e.cfg.FollowTargetPlayerName = override.FollowTargetPlayerName
-	}
 
 	// Must run after the TaskSelector override above (MineTargetBuried/
 	// MineTargetBlock/ChainStage for this episode aren't final until
@@ -1679,24 +1700,26 @@ func (e *Environment) stopSneakForReset() {
 // not the stale reset origin.
 const rideVehicleCleanupRadius = 16
 
-// clearRideVehicle kills every live instance of the *previous* episode's
-// Config.RideVehicleType near wherever the bot currently is (called
-// before Config.TaskSelector's override runs, so this still reads the
-// previous episode's value — see resetAttempt's own ordering) — the
-// Reset-time cleanup counterpart to SeedVehicle. Deliberately centered on
-// the bot's own current position, not a remembered seed location: riding
-// could have carried the bot (and its mount) far from wherever it was
-// seeded, the same reason dismountForReset runs first, so the vehicle is
-// still right where the bot just dismounted it. Not ID-specific — see
-// docs/plans/RL_ACTION_SPACE_EXPANSION_II.md Phase 0's own note on why
-// precise per-episode-entity targeting (to avoid a shared-server
-// episode's cleanup killing another bot's own mount) is deferred, not
-// solved here: a position-bounded kill centered on this bot's own
-// position is a reasonable, simple approximation of that precision for a
-// single-bot (or well-separated shared-server working area) training
-// run. Best effort: a failure is logged, never fails the Reset.
-func (e *Environment) clearRideVehicle(ctx context.Context) {
-	if e.cfg.RideVehicleType == "" {
+// clearRideVehicle kills every live instance of prevRideVehicleType (the
+// *previous* episode's Config.RideVehicleType - resetAttempt captures it
+// before this episode's TaskSelector override overwrites e.cfg.RideVehicleType,
+// and passes it in explicitly here, since TaskSelector now runs before
+// this call rather than after it) near wherever the bot currently is —
+// the Reset-time cleanup counterpart to SeedVehicle. Deliberately
+// centered on the bot's own current position, not a remembered seed
+// location: riding could have carried the bot (and its mount) far from
+// wherever it was seeded, the same reason dismountForReset runs first,
+// so the vehicle is still right where the bot just dismounted it. Not
+// ID-specific — see docs/plans/RL_ACTION_SPACE_EXPANSION_II.md Phase 0's
+// own note on why precise per-episode-entity targeting (to avoid a
+// shared-server episode's cleanup killing another bot's own mount) is
+// deferred, not solved here: a position-bounded kill centered on this
+// bot's own position is a reasonable, simple approximation of that
+// precision for a single-bot (or well-separated shared-server working
+// area) training run. Best effort: a failure is logged, never fails the
+// Reset.
+func (e *Environment) clearRideVehicle(ctx context.Context, prevRideVehicleType string) {
+	if prevRideVehicleType == "" {
 		return
 	}
 	clearer, ok := e.agent.(EntitySeedAgent)
@@ -1708,7 +1731,7 @@ func (e *Environment) clearRideVehicle(ctx context.Context) {
 		return
 	}
 	x, y, z := int(math.Floor(pos.X)), int(math.Floor(pos.Y)), int(math.Floor(pos.Z))
-	if err := clearer.ClearEntitiesOfType(ctx, x, y, z, rideVehicleCleanupRadius, e.cfg.RideVehicleType); err != nil {
+	if err := clearer.ClearEntitiesOfType(ctx, x, y, z, rideVehicleCleanupRadius, prevRideVehicleType); err != nil {
 		log.Printf("rlenv: clearing ridden vehicle at (%d,%d,%d): %v", x, y, z, err)
 	}
 }
@@ -1723,8 +1746,10 @@ func (e *Environment) clearRideVehicle(ctx context.Context) {
 // farther from the bot's final position than a vehicle ever would.
 const avoidMobCleanupRadius = 48
 
-// clearAvoidMob kills every live instance of the *previous* episode's
-// Config.AvoidTargetMobType near wherever the bot currently is — the
+// clearAvoidMob kills every live instance of prevAvoidTargetMobType (the
+// *previous* episode's Config.AvoidTargetMobType - see clearRideVehicle's
+// own doc comment immediately above for why this is passed in explicitly
+// rather than read from e.cfg) near wherever the bot currently is — the
 // Reset-time cleanup counterpart to SeedAvoidMob, same shape as
 // clearRideVehicle immediately above (position-bounded, not ID-specific,
 // same "well-separated shared-server working area" approximation its own
@@ -1736,8 +1761,8 @@ const avoidMobCleanupRadius = 48
 // shared-server run — docs/plans/27-stealth-avoidance-task-kind.md's own
 // "Open questions" flagged this risk without resolving it; this closes
 // it. Best effort: a failure is logged, never fails the Reset.
-func (e *Environment) clearAvoidMob(ctx context.Context) {
-	if e.cfg.AvoidTargetMobType == "" {
+func (e *Environment) clearAvoidMob(ctx context.Context, prevAvoidTargetMobType string) {
+	if prevAvoidTargetMobType == "" {
 		return
 	}
 	clearer, ok := e.agent.(EntitySeedAgent)
@@ -1749,7 +1774,7 @@ func (e *Environment) clearAvoidMob(ctx context.Context) {
 		return
 	}
 	x, y, z := int(math.Floor(pos.X)), int(math.Floor(pos.Y)), int(math.Floor(pos.Z))
-	if err := clearer.ClearEntitiesOfType(ctx, x, y, z, avoidMobCleanupRadius, e.cfg.AvoidTargetMobType); err != nil {
+	if err := clearer.ClearEntitiesOfType(ctx, x, y, z, avoidMobCleanupRadius, prevAvoidTargetMobType); err != nil {
 		log.Printf("rlenv: clearing avoid mob at (%d,%d,%d): %v", x, y, z, err)
 	}
 }
@@ -4264,12 +4289,14 @@ func (e *Environment) restoreMinedBlocks(ctx context.Context) {
 // defaultClearAreaHeight is Config.ClearAreaHeight's default.
 const defaultClearAreaHeight = 4
 
-// clearArea wipes the space above the ground around ResetOrigin (see
-// Config.ClearAreaRadius). Done before the teleport, while the area is
-// still loaded around the bot. Best effort: a failure is logged, never
-// fails the Reset.
-func (e *Environment) clearArea(ctx context.Context) {
-	if e.cfg.ClearAreaRadius <= 0 || e.cfg.ResetOrigin == nil {
+// clearArea wipes the space above the ground around resetOrigin (this
+// episode's effective reset destination - resetAttempt's own
+// activeResetOrigin, Config.ResetOrigin unless this episode's
+// TaskOverride.ResetOrigin set a different one; see Config.ClearAreaRadius).
+// Done before the teleport, while the area is still loaded around the
+// bot. Best effort: a failure is logged, never fails the Reset.
+func (e *Environment) clearArea(ctx context.Context, resetOrigin *[3]float64) {
+	if e.cfg.ClearAreaRadius <= 0 || resetOrigin == nil {
 		return
 	}
 	clearer, ok := e.agent.(AreaClearer)
@@ -4295,7 +4322,7 @@ func (e *Environment) clearArea(ctx context.Context) {
 	// one-sided bias; X/Z keep Floor since an off-by-one there only
 	// shifts the clear box's footprint by a block, never reaches into the
 	// ground layer the way a mis-floored Y does.
-	o := *e.cfg.ResetOrigin
+	o := *resetOrigin
 	x, y, z := int(math.Floor(o[0])), int(math.Round(o[1])), int(math.Floor(o[2]))
 	r := e.cfg.ClearAreaRadius
 	if err := clearer.ClearAir(ctx, x-r, y, z-r, x+r, y+height, z+r); err != nil {
@@ -4343,11 +4370,12 @@ func cloneAreaZBandSize(xSpan, ySpan int) (bandSize int, ok bool) {
 	return vanillaCloneBlockLimit / perRow, true
 }
 
-// cloneArea restores the space around ResetOrigin to a known-good template
-// (see Config.CloneAreaFrom's own doc comment for why this exists instead
-// of, or alongside, clearArea). Done before the teleport, same as
-// clearArea, while the area is still loaded around the bot. Best effort: a
-// failure is logged, never fails the Reset.
+// cloneArea restores the space around resetOrigin (this episode's
+// effective reset destination - see clearArea's own doc comment) to a
+// known-good template (see Config.CloneAreaFrom's own doc comment for
+// why this exists instead of, or alongside, clearArea). Done before the
+// teleport, same as clearArea, while the area is still loaded around the
+// bot. Best effort: a failure is logged, never fails the Reset.
 //
 // Issues one /clone per Z-band of up to cloneAreaZBandSize rows rather than
 // one call for the whole box - found live, 2026-10-29, widening
@@ -4362,8 +4390,8 @@ func cloneAreaZBandSize(xSpan, ySpan int) (bandSize int, ok bool) {
 // xSpan*ySpan that doesn't would need a 2-axis split this doesn't attempt,
 // and cloneAreaZBandSize's own ok=false return makes that case a clear
 // no-op (logged) instead of a doomed, oversized RCON command.
-func (e *Environment) cloneArea(ctx context.Context) {
-	if e.cfg.CloneAreaFrom == nil || e.cfg.ResetOrigin == nil {
+func (e *Environment) cloneArea(ctx context.Context, resetOrigin *[3]float64) {
+	if e.cfg.CloneAreaFrom == nil || resetOrigin == nil {
 		return
 	}
 	cloner, ok := e.agent.(AreaCloner)
@@ -4408,7 +4436,7 @@ func (e *Environment) cloneArea(ctx context.Context) {
 	// dy is CloneAreaFrom's own Y, not ResetOrigin's - the entire point of
 	// cloning over clearing (see CloneAreaFrom's doc comment): no boundary
 	// is ever computed from the bot's own, possibly-imprecise position.
-	o := *e.cfg.ResetOrigin
+	o := *resetOrigin
 	dx, dz := int(math.Floor(o[0])), int(math.Floor(o[2]))
 
 	// Lift the bot clear of the destination column's own Y-range
