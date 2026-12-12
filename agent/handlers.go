@@ -2004,16 +2004,70 @@ func (a *agent) onEntityEquipment(p pk.Packet) error {
 
 // effectNameByID resolves a minecraft:mob_effect registry ID to its full
 // namespaced name (e.g. "minecraft:slow_falling"), the same way
-// GetEntityTypeID resolves entity-type registry IDs elsewhere. Returns
-// ("", false) if the registry isn't loaded/ready yet or the ID isn't found —
-// registry IDs are not guaranteed stable across versions, so this must never
-// be replaced with a hardcoded numeric comparison.
+// GetEntityTypeID resolves entity-type registry IDs elsewhere.
+//
+// Unlike entity_type, mob_effect is never actually populated this way on a
+// real server: decompiled source confirms it (source-checked against
+// extractedSrc/1.21.11/net/minecraft/registry/RegistryLoader.java's
+// SYNCED_REGISTRIES list, which omits RegistryKeys.STATUS_EFFECT entirely,
+// same as it omits RegistryKeys.ENTITY_TYPE — this is the same underlying
+// gap as docs/bugs/entity-type-registry-never-populated.md in mc-rsi-trainer,
+// not a separate, transient "not ready yet" timing issue). So the dynamic
+// registry lookup below is tried first (in case some future version does
+// start syncing it), but falls back to effectNameByVanillaOrder, a static
+// table pinned to one confirmed version — see that table's own doc comment
+// for why a hardcoded table is actually correct here, not the general
+// "registry IDs aren't stable across versions" risk a reviewer would
+// otherwise flag.
 func (a *agent) effectNameByID(effectID int32) (string, bool) {
-	reg := a.GetRegistry("minecraft:mob_effect")
-	if reg == nil || !reg.IsReady() {
+	if reg := a.GetRegistry("minecraft:mob_effect"); reg != nil && reg.IsReady() {
+		if name, ok := reg.GetNameByID(effectID); ok {
+			return name, true
+		}
+	}
+	return effectNameByVanillaOrder(a.cfg.Version, effectID)
+}
+
+// effectNameByVanillaOrderTable1_21_11 is minecraft:mob_effect's actual wire
+// ID assignment on 1.21.11 - not a guess: it's StatusEffects.java's own
+// static registration order (extractedSrc/1.21.11/net/minecraft/entity/
+// effect/StatusEffects.java), 0-indexed in source order, which is exactly
+// what a dense protocol ID for a never-network-synced vanilla registry is -
+// confirmed live 2026-12-11 (observed effectID=33 for a trial_omen "effect
+// give", matching this table's own index 33 exactly). Vanilla only appends
+// to this list release over release (an existing effect's own ID has never
+// shifted across a version bump historically), so this table is safe to
+// reuse unmodified for a later version that adds effects after
+// breath_of_the_nautilus; it would need re-verifying against decompiled
+// source only if a future version ever reordered or removed an existing
+// entry, which has not happened across any past release.
+var effectNameByVanillaOrderTable1_21_11 = []string{
+	"minecraft:speed", "minecraft:slowness", "minecraft:haste", "minecraft:mining_fatigue",
+	"minecraft:strength", "minecraft:instant_health", "minecraft:instant_damage", "minecraft:jump_boost",
+	"minecraft:nausea", "minecraft:regeneration", "minecraft:resistance", "minecraft:fire_resistance",
+	"minecraft:water_breathing", "minecraft:invisibility", "minecraft:blindness", "minecraft:night_vision",
+	"minecraft:hunger", "minecraft:weakness", "minecraft:poison", "minecraft:wither",
+	"minecraft:health_boost", "minecraft:absorption", "minecraft:saturation", "minecraft:glowing",
+	"minecraft:levitation", "minecraft:luck", "minecraft:unluck", "minecraft:slow_falling",
+	"minecraft:conduit_power", "minecraft:dolphins_grace", "minecraft:bad_omen", "minecraft:hero_of_the_village",
+	"minecraft:darkness", "minecraft:trial_omen", "minecraft:raid_omen", "minecraft:wind_charged",
+	"minecraft:weaving", "minecraft:oozing", "minecraft:infested", "minecraft:breath_of_the_nautilus",
+}
+
+// effectNameByVanillaOrder looks up effectNameByVanillaOrderTable1_21_11,
+// gated on the connected version being one this table is actually confirmed
+// against (deliberately not applied to every version — only 1.21.11 has
+// been checked against decompiled source; an unverified version returns
+// ("", false), the same miss behavior as before this fallback existed,
+// rather than silently guessing).
+func effectNameByVanillaOrder(version string, effectID int32) (string, bool) {
+	if version != "1.21.11" {
 		return "", false
 	}
-	return reg.GetNameByID(effectID)
+	if effectID < 0 || int(effectID) >= len(effectNameByVanillaOrderTable1_21_11) {
+		return "", false
+	}
+	return effectNameByVanillaOrderTable1_21_11[effectID], true
 }
 
 // onEntityEffect handles a status effect being applied to (or updated on) an
