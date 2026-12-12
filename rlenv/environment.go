@@ -3751,8 +3751,26 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	}
 	if combatKilledThisStep {
 		reward += combatRewardBonus
-		done = true
-		doneReason = "combat"
+		// A trial_spawner_clear[_ominous] episode (Config.
+		// TrialSpawnerSearchRadius > 0) sets CombatTargetMobType too, so
+		// every kill - not just the episode's one and only kill a plain
+		// combat task expects - reaches here. Ending the episode on the
+		// FIRST kill, as a plain combat task correctly does, would
+		// terminate a trial spawner's multi-wave encounter before most
+		// waves ever spawn, let alone clear - trial_spawner_state could
+		// never reach "cooldown" (trialSpawnerClearedThisStep below) if
+		// the episode is already over. The per-kill bonus above still
+		// pays every kill, same as a plain combat task; only the
+		// episode-ending side effect is skipped here, deferring "done"
+		// to the trial spawner's own cooldown signal instead - found
+		// live, confirmed by a test reproducing Done=true with
+		// trial_spawner_state still "active", not "cooldown"
+		// (docs/plans/28-trial-chamber-readiness.md's own "Open
+		// questions" section, local to mc-rsi-trainer).
+		if e.cfg.TrialSpawnerSearchRadius <= 0 {
+			done = true
+			doneReason = "combat"
+		}
 	}
 	if spearKilledThisStep {
 		reward += spearChargeRewardBonus

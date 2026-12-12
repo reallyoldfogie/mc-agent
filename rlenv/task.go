@@ -442,22 +442,31 @@ type Config struct {
 	// minecraft:trial_spawner block's own trial_spawner_state blockstate
 	// property (FindVisibleBlock, see refreshTrialSpawnerTarget) for the
 	// wave-clearing task kind — docs/plans/28-trial-chamber-readiness.md
-	// (local to mc-rsi-trainer, untracked), gap 1. Deliberately doesn't
-	// gate or replace ActionCombat/CombatTargetMobType at all: a trial
-	// spawner's own waves are cleared by ordinary combat against
+	// (local to mc-rsi-trainer, untracked), gap 1. Doesn't gate or
+	// replace ActionCombat/CombatTargetMobType's own dispatch at all: a
+	// trial spawner's own waves are cleared by ordinary combat against
 	// whatever CombatTargetMobType that same episode already configures
 	// — refreshCombatTarget already re-resolves the nearest visible
 	// instance every single refresh (Reset and every Step), which is
 	// exactly the "re-target nearest living hostile each refresh, not
 	// sticky to one entity ID" loop the plan's own "Resolved design"
 	// section calls for, with zero changes needed to combat's own
-	// machinery. This field only adds the orthogonal, read-only signal
-	// (and reward.go's trialSpawnerClearRewardBonus) needed to know when
-	// every wave is actually done: a trial spawner's own
-	// trial_spawner_state reaching "cooldown" means the fight succeeded,
-	// not "this entity died" (which combatRewardBonus already pays per
-	// kill, regardless of this field). <= 0 (the default) means this
-	// Environment instance doesn't track one at all.
+	// dispatch machinery. It DOES gate one side effect of a kill,
+	// found live and fixed alongside this comment: combatKilledThisStep
+	// pays combatRewardBonus per kill either way (every kill, not just
+	// one), but only ENDS the episode (done=true, doneReason="combat")
+	// when this field is <= 0 - a plain combat task's own one-kill
+	// contract. With it set, a kill mid-encounter must NOT end the
+	// episode (confirmed live: it did, unconditionally, before this
+	// fix - every trial_spawner_clear episode terminated on its very
+	// first kill, trial_spawner_state still "active," long before a
+	// trial spawner's later waves could ever spawn let alone clear).
+	// This field's own read-only signal (and reward.go's
+	// trialSpawnerClearRewardBonus) is what actually ends the episode
+	// instead, once trial_spawner_state reaches "cooldown" - the fight
+	// succeeded, not merely "an entity died." <= 0 (the default) means
+	// this Environment instance doesn't track one at all, and combat
+	// keeps its original one-kill-ends-it behavior unchanged.
 	TrialSpawnerSearchRadius int
 
 	// SeedTrialOmenSeconds, if > 0, seeds minecraft:trial_omen onto the
