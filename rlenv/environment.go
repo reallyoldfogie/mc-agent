@@ -731,6 +731,11 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	// bot's own normal working area rather than whatever a previous
 	// episode's override happened to set.
 	activeResetOrigin := e.cfg.ResetOrigin
+	// skipAreaReset is this episode's effective TaskOverride.
+	// SkipAreaReset (false, cloneArea/clearArea running exactly as
+	// before, unless a TaskSelector draw sets it) - see that field's
+	// own doc comment.
+	skipAreaReset := false
 
 	if e.cfg.TaskSelector != nil {
 		override := e.cfg.TaskSelector(episodeIndex, e.rng)
@@ -785,6 +790,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 		if override.ResetOrigin != nil {
 			activeResetOrigin = override.ResetOrigin
 		}
+		skipAreaReset = override.SkipAreaReset
 	}
 
 	e.cancelInflight()
@@ -795,10 +801,12 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	e.restoreMinedBlocks(ctx)
 	e.removeFarSeeded(ctx)
 	e.clearChainDrops(ctx)
-	if e.cfg.CloneAreaFrom != nil {
-		e.cloneArea(ctx, activeResetOrigin)
-	} else {
-		e.clearArea(ctx, activeResetOrigin)
+	if !skipAreaReset {
+		if e.cfg.CloneAreaFrom != nil {
+			e.cloneArea(ctx, activeResetOrigin)
+		} else {
+			e.clearArea(ctx, activeResetOrigin)
+		}
 	}
 	e.chainState, e.chainInv, e.chainTablePlaced, e.chainTableReachable, e.placedAt, e.placeAttempted = chainState{}, chainInventory{}, false, false, nil, false
 

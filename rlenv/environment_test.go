@@ -3846,6 +3846,54 @@ func TestTaskOverrideResetOriginOverridesConfigResetOriginForOneEpisode(t *testi
 	}
 }
 
+// TestTaskOverrideSkipAreaResetPreventsCloneOntoAnExternalStructure is a
+// regression test for the exact conflict docs/plans/28-trial-chamber-
+// readiness.md's "trial-chamber tasks alongside the rest of the
+// curriculum" investigation found: Config.CloneAreaFrom's own cloneArea
+// call used to run unconditionally every episode, regardless of task -
+// which would paste the clone template straight onto wherever
+// TaskOverride.ResetOrigin points, destroying a real, externally-placed
+// structure (e.g. mc-rsi-trainer's trial chamber pool) if an episode's
+// override pointed there. SkipAreaReset fixes that: true for the one
+// episode whose ResetOrigin points away from the normal clone-area-from
+// working area, false (the default) for every other episode, which must
+// keep cloning exactly as before.
+func TestTaskOverrideSkipAreaResetPreventsCloneOntoAnExternalStructure(t *testing.T) {
+	agent := newFakeAgent(10, 0, 10)
+	cfg := testConfig()
+	base := [3]float64{10, -60, 5}
+	cfg.ResetOrigin = &base
+	template := [3]float64{0, -60, 5000}
+	cfg.CloneAreaFrom = &template
+	cfg.CloneAreaRadius = 3
+	cfg.CloneAreaDepth = 3
+	externalOrigin := [3]float64{3008, 0, 3008}
+	cfg.TaskSelector = func(episode int, _ *rand.Rand) rlenv.TaskOverride {
+		if episode == 0 {
+			return rlenv.TaskOverride{ResetOrigin: &externalOrigin, SkipAreaReset: true}
+		}
+		return rlenv.TaskOverride{}
+	}
+	env := newTestEnvironment(t, agent, cfg)
+
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset (episode 0, SkipAreaReset): %v", err)
+	}
+	if len(agent.clonedAreas) != 0 {
+		t.Fatalf("episode 0 clonedAreas = %v, want none (SkipAreaReset must prevent cloning onto the external structure)", agent.clonedAreas)
+	}
+	if len(agent.teleportCalls) != 1 || agent.teleportCalls[0] != (teleportCall{x: 3008, y: 0, z: 3008}) {
+		t.Fatalf("episode 0 teleportCalls = %v, want [{3008 0 3008}] (ResetOrigin override still applies)", agent.teleportCalls)
+	}
+
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset (episode 1, no override): %v", err)
+	}
+	if len(agent.clonedAreas) != 1 {
+		t.Fatalf("episode 1 clonedAreas = %v, want exactly 1 (SkipAreaReset must not stick across episodes - this one clones normally)", agent.clonedAreas)
+	}
+}
+
 func TestResetPropagatesTeleportError(t *testing.T) {
 	agent := newFakeAgent(10, 0, 10)
 	agent.teleportErr = context.DeadlineExceeded

@@ -1138,6 +1138,24 @@ type TaskOverride struct {
 	// subset of task kinds should visit) - see resetAttempt's own doc
 	// comment for exactly where this is read.
 	ResetOrigin *[3]float64
+
+	// SkipAreaReset, if true, skips this episode's cloneArea/clearArea
+	// call entirely - resetAttempt's own per-episode, non-sticky
+	// override, the same shape as ResetOrigin above (false here never
+	// disables Config.CloneAreaFrom/ClearAreaRadius for any OTHER
+	// episode; a later episode whose override leaves this false runs
+	// its clone/clear exactly as if this field didn't exist). Exists for
+	// the same ResetOrigin override above: when a task's ResetOrigin
+	// points somewhere that is NOT the normal clone-area-from working
+	// area - a pool of real, generated structures elsewhere in the
+	// world, say - cloneArea would paste the ore template straight onto
+	// that structure, clearArea would fill-air over it. Neither should
+	// ever run for that one episode; every other episode (ResetOrigin
+	// left nil, or pointed back at the normal working area) is
+	// unaffected and clones/clears exactly as before. false (the
+	// default) preserves today's behavior unchanged for every caller
+	// that never sets it.
+	SkipAreaReset bool
 }
 
 // DefaultConfig returns reasonable production defaults; TargetOffset must
