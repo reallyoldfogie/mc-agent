@@ -3894,6 +3894,49 @@ func TestTaskOverrideSkipAreaResetPreventsCloneOntoAnExternalStructure(t *testin
 	}
 }
 
+// TestTaskOverrideSkipResetJitterPreventsJitterOntoAnExternalStructure is
+// a regression test for the exact failure
+// docs/plans/28-trial-chamber-readiness.md's "unlock_vault's climbing
+// failure rate" investigation found, 2026-12-14: Config.Jitter's own
+// offset ran unconditionally every episode, regardless of task - which
+// perturbs TaskOverride.ResetOrigin away from wherever it points, even
+// when that's a single walkable tile next to a real external structure
+// (e.g. mc-rsi-trainer's trial chamber pool) surrounded by solid terrain
+// on every other side. SkipResetJitter fixes that: true for the one
+// episode whose ResetOrigin points at such a tile, false (the default)
+// for every other episode, which must keep jittering exactly as before.
+func TestTaskOverrideSkipResetJitterPreventsJitterOntoAnExternalStructure(t *testing.T) {
+	agent := newFakeAgent(10, 0, 10)
+	cfg := testConfig()
+	cfg.Jitter = [3]float64{2, 0, 2}
+	cfg.JitterSeed = 42
+	externalOrigin := [3]float64{3008, 0, 3008}
+	cfg.TaskSelector = func(episode int, _ *rand.Rand) rlenv.TaskOverride {
+		if episode == 0 {
+			return rlenv.TaskOverride{ResetOrigin: &externalOrigin, SkipResetJitter: true}
+		}
+		return rlenv.TaskOverride{ResetOrigin: &externalOrigin}
+	}
+	env := newTestEnvironment(t, agent, cfg)
+
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset (episode 0, SkipResetJitter): %v", err)
+	}
+	if len(agent.teleportCalls) != 1 || agent.teleportCalls[0] != (teleportCall{x: 3008, y: 0, z: 3008}) {
+		t.Fatalf("episode 0 teleportCalls = %v, want exactly [{3008 0 3008}] (SkipResetJitter must land exactly on ResetOrigin, unperturbed)", agent.teleportCalls)
+	}
+
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset (episode 1, no override): %v", err)
+	}
+	if len(agent.teleportCalls) != 2 {
+		t.Fatalf("episode 1 teleportCalls = %v, want exactly 2 entries", agent.teleportCalls)
+	}
+	if agent.teleportCalls[1] == (teleportCall{x: 3008, y: 0, z: 3008}) {
+		t.Fatalf("episode 1 teleportCalls[1] = %v, want jittered away from exactly {3008 0 3008} (SkipResetJitter must not stick across episodes - this one jitters normally)", agent.teleportCalls[1])
+	}
+}
+
 func TestResetPropagatesTeleportError(t *testing.T) {
 	agent := newFakeAgent(10, 0, 10)
 	agent.teleportErr = context.DeadlineExceeded

@@ -1156,6 +1156,29 @@ type TaskOverride struct {
 	// default) preserves today's behavior unchanged for every caller
 	// that never sets it.
 	SkipAreaReset bool
+
+	// SkipResetJitter, if true, skips resetAttempt's own
+	// Config.Jitter[axis] random offset for this episode's ResetOrigin
+	// teleport (own or overridden above) entirely - the same per-
+	// episode, non-sticky shape as SkipAreaReset above. Exists for the
+	// same ResetOrigin-override use case: Config.Jitter (set to a small
+	// nonzero default by -auto-reset-origin) is meant to vary a generic
+	// open working area so a policy can't memorize one fixed spawn
+	// point, but a ResetOrigin override pointing at a specific, already-
+	// precisely-computed destination - e.g. the one walkable tile next
+	// to a real generated structure's own fixture, surrounded by solid
+	// terrain on every other side - has no tolerance for that offset at
+	// all: jitter can walk the teleport straight into the surrounding
+	// terrain and suffocate the bot before the episode ever starts.
+	// Found exactly this way live, 2026-12-14: a vaultApproachPos fix
+	// (mc-rsi-trainer) correctly computed a single open approach tile,
+	// but -auto-reset-origin's own default ±2-block Jitter still
+	// perturbed the teleport off that tile often enough to keep causing
+	// "suffocated in a wall" deaths. false (the default) preserves
+	// today's behavior unchanged for every caller that never sets it;
+	// every other episode (this field left false) still jitters exactly
+	// as before.
+	SkipResetJitter bool
 }
 
 // DefaultConfig returns reasonable production defaults; TargetOffset must

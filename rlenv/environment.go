@@ -736,6 +736,11 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	// before, unless a TaskSelector draw sets it) - see that field's
 	// own doc comment.
 	skipAreaReset := false
+	// skipResetJitter is this episode's effective TaskOverride.
+	// SkipResetJitter (false, the jitter loop below running exactly as
+	// before, unless a TaskSelector draw sets it) - see that field's
+	// own doc comment.
+	skipResetJitter := false
 
 	if e.cfg.TaskSelector != nil {
 		override := e.cfg.TaskSelector(episodeIndex, e.rng)
@@ -791,6 +796,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 			activeResetOrigin = override.ResetOrigin
 		}
 		skipAreaReset = override.SkipAreaReset
+		skipResetJitter = override.SkipResetJitter
 	}
 
 	e.cancelInflight()
@@ -822,8 +828,10 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 			return rl.Observation{}, errResetOriginRequiresResetAgent
 		}
 		origin := *activeResetOrigin
-		for i := range origin {
-			origin[i] = e.jitter(origin[i], i)
+		if !skipResetJitter {
+			for i := range origin {
+				origin[i] = e.jitter(origin[i], i)
+			}
 		}
 		if err := resetAgent.TeleportTo(ctx, origin[0], origin[1], origin[2]); err != nil {
 			return rl.Observation{}, fmt.Errorf("rlenv: resetting to origin: %w", err)
