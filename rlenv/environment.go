@@ -3950,7 +3950,8 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	// overwrite runs last, so it wins without needing extra ordering logic.
 	if e.cfg.AvoidTargetMobType != "" {
 		avoidDistance := e.avoidDangerDistanceNow(x, y, z)
-		avoidPhiNow := avoidPhi(avoidDistance, avoidProfileFor(e.cfg.AvoidTargetMobType).SafeRadius)
+		avoidProfile := avoidProfileFor(e.cfg.AvoidTargetMobType)
+		avoidPhiNow := avoidPhi(avoidDistance, avoidProfile.SafeRadius)
 		reward += avoidPhiNow - e.prevAvoidPhi
 		e.prevAvoidPhi = avoidPhiNow
 		// avoidFailureThisStep is approximated via health-delta cross-
@@ -3960,7 +3961,22 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		// the bot). avoidPrevHealth/avoidPrevHealthKnown were captured
 		// just above, before e.prevHealth itself got overwritten to this
 		// step's "after" value.
-		if avoidPrevHealthKnown && newHealthKnown && newHealth < avoidPrevHealth && !math.IsInf(avoidDistance, 1) {
+		//
+		// threatStateFailure is docs/plans/29-ancient-city-readiness.md
+		// gap 3's resolved design, layered on top of the on-hit rule
+		// above rather than replacing it: avoidProfile.FailureOnThreatState
+		// is AngrinessCalm (no override) for every mob type except the
+		// Warden, so this only ever does real work for that one entry.
+		// wardenAngerAndPose is called again at this Step's own
+		// buildObservation call below - a second, equally cheap local
+		// metadata read (no RCON either time), not worth threading a
+		// shared local through the code between them for.
+		threatStateFailure := false
+		if avoidProfile.FailureOnThreatState != AngrinessCalm {
+			anger, _, applicable := e.wardenAngerAndPose()
+			threatStateFailure = applicable && hasReachedAngriness(anger, avoidProfile.FailureOnThreatState)
+		}
+		if (avoidPrevHealthKnown && newHealthKnown && newHealth < avoidPrevHealth && !math.IsInf(avoidDistance, 1)) || threatStateFailure {
 			reward += avoidFailurePenalty
 			done = true
 			doneReason = "avoid_failure"

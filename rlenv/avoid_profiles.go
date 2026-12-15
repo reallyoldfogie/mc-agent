@@ -23,6 +23,50 @@ type avoidDangerProfile struct {
 	// mob's own attack can reach through it; see refreshAvoidTarget's own
 	// doc comment in environment.go for the full reasoning.
 	VisibilityGated bool
+	// FailureOnThreatState is docs/plans/29-ancient-city-readiness.md
+	// (local to mc-rsi-trainer, untracked) gap 3's resolved design: for
+	// most mobs, waiting for an actual landed hit (Environment.Step's own
+	// avoid-failure check) is a fine failure condition, because one hit is
+	// survivable and distance-shaping still carries useful signal before
+	// that. For a Warden, a single hit is close to a one-shot kill, so
+	// waiting for it is nearly equivalent to waiting for the episode to
+	// already be over - the right failure condition is *reaching* a given
+	// anger band, not *being hit*. The zero value, AngrinessCalm, means
+	// "no override, use the existing on-hit failure rule" - every entry
+	// below except "warden" leaves this unset.
+	FailureOnThreatState Angriness
+}
+
+// Angriness names a Warden's CLIENT_ANGER_LEVEL threshold band
+// (WardenEntity's own 0-150 scale, wardenMaxAnger in observation.go) -
+// used only as avoidDangerProfile.FailureOnThreatState's value type.
+// AngrinessCalm is deliberately the zero value: an avoidDangerProfile that
+// never sets this field means "no anger-based failure condition at all,"
+// not "fails the instant anger is merely nonzero."
+type Angriness int
+
+const (
+	AngrinessCalm Angriness = iota
+	AngrinessAgitated
+	AngrinessAngry
+)
+
+// hasReachedAngriness reports whether anger (WardenEntity's own
+// CLIENT_ANGER_LEVEL, 0-150) has reached or passed the named band's
+// threshold - source-confirmed thresholds (docs/plans/
+// 29-ancient-city-readiness.md gap 3's resolved design): AGITATED at 40,
+// ANGRY at 80. AngrinessCalm always reports false here, regardless of
+// anger's value - it's FailureOnThreatState's "no override" zero value,
+// never a real band to compare against.
+func hasReachedAngriness(anger int32, state Angriness) bool {
+	switch state {
+	case AngrinessAgitated:
+		return anger >= 40
+	case AngrinessAngry:
+		return anger >= 80
+	default:
+		return false
+	}
 }
 
 // defaultAvoidProfile is used for any AvoidTargetMobType with no explicit
@@ -84,8 +128,11 @@ var avoidProfiles = map[string]avoidDangerProfile{
 	// above but for an unrelated reason (vibration, not wall-clipping).
 	// Phase B2 - EntityMetadataKeyWardenAnger (models/metadata_keys.go) is
 	// live-confirmed, so this entry is no longer blocked the way the prior
-	// comment here described.
-	"warden": {SafeRadius: 16, VisibilityGated: false},
+	// comment here described. FailureOnThreatState: AngrinessAngry per
+	// plan 29's gap-3 resolution - a landed hit is close to a one-shot
+	// kill, so reaching ANGRY (anger >= 80) is the failure condition
+	// instead of waiting for the hit itself.
+	"warden": {SafeRadius: 16, VisibilityGated: false, FailureOnThreatState: AngrinessAngry},
 	// breeze: BreezeShootTask's own MAX_SQUARED_RANGE = 256 gives a literal
 	// 16-block wind-charge attack range (sqrt(256) = 16) - docs/plans/
 	// 28-trial-chamber-readiness.md (local to mc-rsi-trainer, untracked)

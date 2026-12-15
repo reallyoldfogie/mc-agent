@@ -4737,6 +4737,67 @@ func TestStepAvoidFailureFiresForNonVisibilityGatedTargetEvenOutOfSight(t *testi
 	}
 }
 
+// docs/plans/29-ancient-city-readiness.md (local to mc-rsi-trainer and
+// untracked) gap 3's resolved design: for the Warden specifically, reaching
+// AngrinessAngry (anger >= 80) is itself the failure condition, not just an
+// actual landed hit - a single Warden hit is close to a one-shot kill, so
+// waiting for it would be nearly equivalent to waiting for the episode to
+// already be over. Health stays full (20/20) throughout both tests below so
+// the existing on-hit rule plays no part in the result.
+
+func TestStepAvoidFailureFiresWhenWardenReachesAngryThreshold(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setHealth(20, 20, 20)
+	agent.setAvoidTarget("minecraft:warden", 42, 3, 0, 4)
+	agent.setWardenAnger(42, 90) // >= 80 (AngrinessAngry)
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:warden"
+	cfg.GoToTargetDisabled = true
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if !result.Done {
+		t.Fatalf("Done = false, want true (Warden reached AngrinessAngry)")
+	}
+	if got := env.DoneReason(); got != "avoid_failure" {
+		t.Fatalf("DoneReason() = %q, want %q", got, "avoid_failure")
+	}
+	if result.Reward >= -5 {
+		t.Fatalf("Reward = %v, want very negative (avoidFailurePenalty applied)", result.Reward)
+	}
+}
+
+func TestStepAvoidFailureDoesNotFireWhenWardenBelowAngryThreshold(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setHealth(20, 20, 20)
+	agent.setAvoidTarget("minecraft:warden", 42, 3, 0, 4)
+	agent.setWardenAnger(42, 50) // AGITATED, not yet ANGRY
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:warden"
+	cfg.GoToTargetDisabled = true
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if result.Done {
+		t.Fatalf("Done = true, want false (anger 50 hasn't reached AngrinessAngry's threshold of 80)")
+	}
+	if got := env.DoneReason(); got == "avoid_failure" {
+		t.Fatalf("DoneReason() = %q, want anything but that", got)
+	}
+}
+
 // Phase C tests (docs/plans/27-stealth-avoidance-task-kind.md, local to
 // mc-rsi-trainer and untracked): AvoidSurviveSteps/avoidSurvivalBonus, the
 // pure-survival mode's own success condition, symmetric to the

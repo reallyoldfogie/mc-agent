@@ -12,7 +12,7 @@ func TestAvoidProfileForKnownMobTypesReturnsTheirOwnProfile(t *testing.T) {
 		{"pillager", avoidDangerProfile{SafeRadius: 16, VisibilityGated: true}},
 		{"evoker", avoidDangerProfile{SafeRadius: 20, VisibilityGated: true}},
 		{"vex", avoidDangerProfile{SafeRadius: 8, VisibilityGated: false}},
-		{"warden", avoidDangerProfile{SafeRadius: 16, VisibilityGated: false}},
+		{"warden", avoidDangerProfile{SafeRadius: 16, VisibilityGated: false, FailureOnThreatState: AngrinessAngry}},
 		{"breeze", avoidDangerProfile{SafeRadius: 16, VisibilityGated: true}},
 	}
 	for _, c := range cases {
@@ -43,9 +43,10 @@ func TestAvoidProfileForUnlistedMobTypeReturnsDefault(t *testing.T) {
 // mc-rsi-trainer and untracked) is wired in, not the generic default: the
 // 16-block vibration-listener range (VibrationCallback.RANGE), wall-
 // indifferent like the Vex entry but for an unrelated reason (vibration,
-// not wall-clipping).
+// not wall-clipping), plus docs/plans/29-ancient-city-readiness.md (local
+// to mc-rsi-trainer and untracked) gap 3's FailureOnThreatState override.
 func TestAvoidProfileForWardenReturnsItsOwnProfile(t *testing.T) {
-	want := avoidDangerProfile{SafeRadius: 16, VisibilityGated: false}
+	want := avoidDangerProfile{SafeRadius: 16, VisibilityGated: false, FailureOnThreatState: AngrinessAngry}
 	for _, v := range []string{"warden", "minecraft:warden", "Warden", "MINECRAFT:WARDEN"} {
 		if got := avoidProfileFor(v); got != want {
 			t.Errorf("avoidProfileFor(%q) = %+v, want %+v", v, got, want)
