@@ -4798,6 +4798,97 @@ func TestStepAvoidFailureDoesNotFireWhenWardenBelowAngryThreshold(t *testing.T) 
 	}
 }
 
+// docs/plans/29-ancient-city-readiness.md (local to mc-rsi-trainer and
+// untracked) gap 4: ActionThrowSnowball, a distraction-item action layered
+// on top of the avoid task. avoidThrowTarget's own three-way resolution -
+// real visible position, stale heard-bearing fallback (Warden only), or
+// illegal - is exercised directly below rather than only through
+// ActionMask, since the target coordinates it picks matter as much as
+// whether the action is legal at all.
+
+func TestStepThrowSnowballDispatchesAtRealPositionWhenVisible(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setAvoidTarget("minecraft:vindicator", 9, 5, 0, 12)
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:vindicator"
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	if !legal(env, rlenv.ActionThrowSnowball) {
+		t.Fatalf("ActionThrowSnowball illegal with a visible avoid target, want legal (mask=%v)", env.ActionMask())
+	}
+	if _, err := env.Step(context.Background(), rlenv.ActionThrowSnowball); err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if agent.throwProjectileAtCalls != 1 {
+		t.Fatalf("ThrowProjectileAt calls = %d, want 1", agent.throwProjectileAtCalls)
+	}
+	if agent.lastThrowProjectileType != models.Snowball {
+		t.Fatalf("lastThrowProjectileType = %v, want Snowball", agent.lastThrowProjectileType)
+	}
+	if agent.lastThrowX != 5 || agent.lastThrowY != 0 || agent.lastThrowZ != 12 {
+		t.Fatalf("thrown at (%v,%v,%v), want the real visible position (5,0,12)", agent.lastThrowX, agent.lastThrowY, agent.lastThrowZ)
+	}
+}
+
+func TestStepThrowSnowballDispatchesAtHeardBearingForWardenWhenNotVisible(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.setHeardWardenSound(7, 0, 3, 5) // not visible, heard 5s ago (well within wardenHeardAgeCapSeconds)
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:warden"
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	if !legal(env, rlenv.ActionThrowSnowball) {
+		t.Fatalf("ActionThrowSnowball illegal with a fresh heard-bearing Warden, want legal (mask=%v)", env.ActionMask())
+	}
+	if _, err := env.Step(context.Background(), rlenv.ActionThrowSnowball); err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if agent.throwProjectileAtCalls != 1 {
+		t.Fatalf("ThrowProjectileAt calls = %d, want 1", agent.throwProjectileAtCalls)
+	}
+	if agent.lastThrowX != 7 || agent.lastThrowY != 0 || agent.lastThrowZ != 3 {
+		t.Fatalf("thrown at (%v,%v,%v), want the heard-bearing estimate (7,0,3), not a raw tracked position", agent.lastThrowX, agent.lastThrowY, agent.lastThrowZ)
+	}
+}
+
+func TestStepThrowSnowballIllegalForNonWardenWhenNotVisible(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	cfg := testConfig()
+	cfg.AvoidTargetMobType = "minecraft:vindicator" // configured but never made visible
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	if legal(env, rlenv.ActionThrowSnowball) {
+		t.Fatalf("ActionThrowSnowball legal with no visible target and no heard-bearing fallback (non-Warden), want illegal (mask=%v)", env.ActionMask())
+	}
+	if _, err := env.Step(context.Background(), rlenv.ActionThrowSnowball); err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if agent.throwProjectileAtCalls != 0 {
+		t.Fatalf("ThrowProjectileAt calls = %d, want 0 (no legitimate target)", agent.throwProjectileAtCalls)
+	}
+}
+
+func TestStepThrowSnowballIllegalWithoutAvoidTargetConfigured(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	if legal(env, rlenv.ActionThrowSnowball) {
+		t.Fatalf("ActionThrowSnowball legal with no avoid task configured, want illegal (mask=%v)", env.ActionMask())
+	}
+}
+
 // Phase C tests (docs/plans/27-stealth-avoidance-task-kind.md, local to
 // mc-rsi-trainer and untracked): AvoidSurviveSteps/avoidSurvivalBonus, the
 // pure-survival mode's own success condition, symmetric to the

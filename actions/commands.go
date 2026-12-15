@@ -13,7 +13,7 @@ import (
 	"github.com/reallyoldfogie/mc-agent/structure"
 )
 
-const helpText = "Commands: help, pos, say <text>, testMove, moveTo <x> <y> <z> (pathfinding), lineTo <x> <y> <z> (straight-line), moveForward <distance>, moveUp <distance>, moveUpAndSneak <distance>, moveToAndSneak <x> <y> <z>, lineToAndSneak <x> <y> <z>, startSneak, stopSneak, findPath <x> <y> <z>, testPath, follow [<player>], stopFollow, followStatus, startTracking, stopTracking, fireBow, fireBowAt <x> <y> <z> | nearest | <player>, attackEntity <entityID> [sneaking], shield <raise|lower>, fireCrossbowAt <entityID>, throwTridentAt <entityID>, spearJab <entityID> <itemName>, spearCharge <entityID> <itemName> <holdMs> <engagedMs> <tiredMs> [minSpeed] [minAlignment], spearChargeWithApproach <entityID> <itemName> <holdMs> <engagedMs> <tiredMs> [minSpeed] [minAlignment], maceAttack <entityID> <itemName>, maceSmash <entityID> <itemName>, maceSmashWithApproach <entityID> <itemName>, runCombat [radius] [includeNeutral], runCombatWithPolicy <radius> [includePlayers] [includeNeutral], mount <entityID | entityType>, dismount, vehiclejump [power], mine <x> <y> <z> | <blockName> [radius], mineRemembered <blockName>, fetchRemembered <itemName>, sleep [<x> <y> <z>], wakeUp, lookAround [radius], pickUpNearbyItem [maxDistance], pickUpItem <x> <y> <z> | <itemName> [maxDistance], usePortal [maxDistance] | <x> <y> <z>, lightPortal [maxDistance], killCreeperForGunpowder, craft <itemName>, place <itemName>, buildStructure <path> <x> <y> <z>, materialList <structurePath> [exportPath], craftPlan <itemName> [count], equip <item>, useItem [offhand], flyTo <x> <y> <z>, fly, land, followCam <playerName> [maxDistance], stopFollowCam, planStatus, planStop"
+const helpText = "Commands: help, pos, say <text>, testMove, moveTo <x> <y> <z> (pathfinding), lineTo <x> <y> <z> (straight-line), moveForward <distance>, moveUp <distance>, moveUpAndSneak <distance>, moveToAndSneak <x> <y> <z>, lineToAndSneak <x> <y> <z>, startSneak, stopSneak, findPath <x> <y> <z>, testPath, follow [<player>], stopFollow, followStatus, startTracking, stopTracking, fireBow, fireBowAt <x> <y> <z> | nearest | <player>, attackEntity <entityID> [sneaking], shield <raise|lower>, fireCrossbowAt <entityID>, throwTridentAt <entityID>, throwSnowballAt <x> <y> <z>, spearJab <entityID> <itemName>, spearCharge <entityID> <itemName> <holdMs> <engagedMs> <tiredMs> [minSpeed] [minAlignment], spearChargeWithApproach <entityID> <itemName> <holdMs> <engagedMs> <tiredMs> [minSpeed] [minAlignment], maceAttack <entityID> <itemName>, maceSmash <entityID> <itemName>, maceSmashWithApproach <entityID> <itemName>, runCombat [radius] [includeNeutral], runCombatWithPolicy <radius> [includePlayers] [includeNeutral], mount <entityID | entityType>, dismount, vehiclejump [power], mine <x> <y> <z> | <blockName> [radius], mineRemembered <blockName>, fetchRemembered <itemName>, sleep [<x> <y> <z>], wakeUp, lookAround [radius], pickUpNearbyItem [maxDistance], pickUpItem <x> <y> <z> | <itemName> [maxDistance], usePortal [maxDistance] | <x> <y> <z>, lightPortal [maxDistance], killCreeperForGunpowder, craft <itemName>, place <itemName>, buildStructure <path> <x> <y> <z>, materialList <structurePath> [exportPath], craftPlan <itemName> [count], equip <item>, useItem [offhand], flyTo <x> <y> <z>, fly, land, followCam <playerName> [maxDistance], stopFollowCam, planStatus, planStop"
 
 func parseFloat(s string) (float64, error) {
 	return strconv.ParseFloat(s, 64)
@@ -755,6 +755,60 @@ func (ThrowTridentAt) Execute(ctx context.Context, agent models.CommandAgent, ar
 	return executeCombatEntityAction(ctx, agent, args, "throwTridentAt <entityID>", func(targetID int32) error {
 		return attacker.ThrowTridentAt(ctx, targetID)
 	})
+}
+
+// ThrowSnowballAt is docs/plans/29-ancient-city-readiness.md (local to
+// mc-rsi-trainer, untracked) gap 4's distraction-item action - a thin
+// wrapper over agent.ThrowProjectileAt (models/agent_actions.go), which
+// already does the real work (ballistic simulation, automatic lob-arc
+// fallback over a short wall - see trajectory.go's FindValidTrajectory).
+// Exact-coordinate form only, no by-radius/"nearest" form: unlike
+// FireBowAt/ThrowTridentAt (general-purpose chat commands with their own
+// human-usable target-resolution shortcuts), this command exists only for
+// rlenv's own already-resolved dispatch (see Environment.avoidThrowTarget)
+// - a caller always already knows exactly where it wants to throw, by
+// design (either a real visible position or a stale heard-bearing
+// estimate - see that function's own doc comment for why neither is the
+// raw tracked-entity position).
+type ThrowSnowballAt struct{}
+
+func (ThrowSnowballAt) Name() string  { return "throwsnowballat" }
+func (ThrowSnowballAt) Usage() string { return "throwSnowballAt <x> <y> <z>" }
+func (ThrowSnowballAt) Execute(ctx context.Context, agent models.CommandAgent, args []string) (models.Completion, error) {
+	thrower, ok := agent.(interface {
+		ThrowProjectileAt(ctx context.Context, projectileType models.ProjectileType, x, y, z float64, callbacks ...models.ProjectileHitCallback) ([]models.TrajectoryPoint, error)
+	})
+	if !ok {
+		return models.Done(fmt.Errorf("throw snowball action is not supported by this agent")), nil
+	}
+	if len(args) != 3 {
+		_ = agent.SendChat("Usage: throwSnowballAt <x> <y> <z>")
+		return models.Done(nil), nil
+	}
+	tx, err := parseFloat(args[0])
+	if err != nil {
+		_ = agent.SendChat("Invalid X coordinate")
+		return models.Done(nil), nil
+	}
+	ty, err := parseFloat(args[1])
+	if err != nil {
+		_ = agent.SendChat("Invalid Y coordinate")
+		return models.Done(nil), nil
+	}
+	tz, err := parseFloat(args[2])
+	if err != nil {
+		_ = agent.SendChat("Invalid Z coordinate")
+		return models.Done(nil), nil
+	}
+	completion, resolve := models.NewCompletion()
+	go func() {
+		_, err := thrower.ThrowProjectileAt(ctx, models.Snowball, tx, ty, tz)
+		if err != nil {
+			_ = agent.SendChat("Throw snowball error: " + err.Error())
+		}
+		resolve(err)
+	}()
+	return completion, nil
 }
 
 type SpearJab struct{}

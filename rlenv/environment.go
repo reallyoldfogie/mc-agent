@@ -1536,6 +1536,45 @@ func (e *Environment) heardWardenSoundNow() (x, y, z, secondsAgo float64, known 
 	return e.agent.GetLastHeardWardenSound()
 }
 
+// avoidThrowTarget resolves ActionThrowSnowball's target coordinates and
+// whether throwing is legal right now - docs/plans/
+// 29-ancient-city-readiness.md (local to mc-rsi-trainer, untracked) gap
+// 4's resolved design, corrected 2026-12-08: never feed the raw tracked
+// avoid-target position in by default, the same reasoning avoidDx/Dy/Dz's
+// own LOS-gating already uses for the observation vector - that would let
+// the policy throw a perfectly-aimed snowball at a mob it has no
+// legitimate sense of, an aim-bot-equivalent exploit via the action space
+// instead of the observation space.
+//  1. e.avoidVisible (the same LOS-gated cache avoidDx/Dy/Dz already use):
+//     throw at the real, currently-visible e.avoidX/Y/Z - an accurate
+//     throw, matching a player who can see what they're aiming at.
+//  2. Otherwise, for a Warden specifically, fall back to the staleness-
+//     aware heard-bearing pair (heardWardenSoundNow, the same source
+//     avoidHeardWardenDx/Dy/Dz already read), capped at
+//     wardenHeardAgeCapSeconds - a genuine "throw blind toward where I
+//     last heard something" action: ThrowProjectileAt's own ballistic
+//     simulation (agent/trajectory.go's FindValidTrajectory) tries both a
+//     flat and a lob arc, so this can clear a short wall the same way a
+//     real player's blind throw could, but is just as likely to miss if
+//     the Warden has moved since that sound - honest behavior for stale
+//     directional information, not a shortcoming to fix.
+//  3. Otherwise there's no legitimate target at all - illegal, not a
+//     fallback to the raw tracked position.
+func (e *Environment) avoidThrowTarget() (x, y, z float64, ok bool) {
+	if e.cfg.AvoidTargetMobType == "" {
+		return 0, 0, 0, false
+	}
+	if e.avoidVisible {
+		return e.avoidX, e.avoidY, e.avoidZ, true
+	}
+	if isWardenMobType(e.cfg.AvoidTargetMobType) {
+		if hx, hy, hz, age, known := e.heardWardenSoundNow(); known && age <= wardenHeardAgeCapSeconds {
+			return hx, hy, hz, true
+		}
+	}
+	return 0, 0, 0, false
+}
+
 // lodestoneTargetNow resolves a currently held/offhand bound compass's
 // target position and whether it's in the bot's own current dimension
 // (docs/plans/27-stealth-avoidance-task-kind.md gap 4, local to

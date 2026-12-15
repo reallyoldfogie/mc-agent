@@ -60,6 +60,18 @@ type fakeAgent struct {
 	usePortalAtErr            error
 	usePortalAtCalls          int
 
+	// Snowball-throw simulation (docs/plans/29-ancient-city-readiness.md,
+	// local to mc-rsi-trainer and untracked, gap 4): throwProjectileAtCalls
+	// just counts invocations; lastThrowProjectileType/X/Y/Z record the
+	// most recent call's own arguments so a test can confirm
+	// ActionThrowSnowball dispatched at the right target (the real visible
+	// position, or the heard-bearing fallback - never the raw tracked
+	// position). Mirrors usePortalAtErr/usePortalAtCalls' own shape.
+	throwProjectileAtErr               error
+	throwProjectileAtCalls             int
+	lastThrowProjectileType            models.ProjectileType
+	lastThrowX, lastThrowY, lastThrowZ float64
+
 	// Vault simulation: vaultBlockFound/X/Y/Z is what FindVisibleBlock
 	// reports for blockName=="minecraft:vault" - its own dedicated
 	// branch, not the shared mineBlockName fallback, mirroring
@@ -1028,6 +1040,22 @@ func (f *fakeAgent) StopPlan(context.Context) error { return nil }
 func (f *fakeAgent) FireBow(context.Context) error  { return nil }
 func (f *fakeAgent) FireBowAt(context.Context, float64, float64, float64, ...models.ProjectileHitCallback) ([]models.TrajectoryPoint, error) {
 	return nil, nil
+}
+
+// ThrowProjectileAt records the call (type and target, for a test to
+// confirm ActionThrowSnowball dispatched at the right place) and returns
+// throwProjectileAtErr if the test configured one, nil otherwise - mirrors
+// UsePortalAt's own shape. Not part of models.CommandAgent (see
+// actions.ThrowSnowballAt's own doc comment) - this satisfies that
+// command's local type-assertion interface the same way fakeAgent's
+// ThrowTridentAt-shaped methods would, if any test needed them.
+func (f *fakeAgent) ThrowProjectileAt(ctx context.Context, projectileType models.ProjectileType, x, y, z float64, callbacks ...models.ProjectileHitCallback) ([]models.TrajectoryPoint, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.throwProjectileAtCalls++
+	f.lastThrowProjectileType = projectileType
+	f.lastThrowX, f.lastThrowY, f.lastThrowZ = x, y, z
+	return nil, f.throwProjectileAtErr
 }
 
 // MountEntity "mounts" entityID if it matches the simulated ride target —

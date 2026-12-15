@@ -41,6 +41,7 @@ func RegisterDefaults(reg models.ActionRegistry[models.CommandAgent]) {
 	reg.Register(Shield{})
 	reg.Register(FireCrossbowAt{})
 	reg.Register(ThrowTridentAt{})
+	reg.Register(ThrowSnowballAt{})
 	reg.Register(SpearJab{})
 	reg.Register(SpearCharge{})
 	reg.Register(SpearChargeWithApproach{})

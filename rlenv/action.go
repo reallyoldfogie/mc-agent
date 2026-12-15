@@ -358,8 +358,28 @@ const (
 	// ActionUsePortal's own portalRewardBonus.
 	ActionUseVault
 
+	// ActionThrowSnowball dispatches "throwSnowballAt <x> <y> <z>" at
+	// whatever Environment.avoidThrowTarget resolves - docs/plans/
+	// 29-ancient-city-readiness.md (local to mc-rsi-trainer, untracked)
+	// gap 4: throwing an item can redirect a threat's attention away from
+	// the bot (a real player's standard Warden-evasion tactic), the same
+	// "dispatch Environment's own already-resolved coordinates" reasoning
+	// as ActionUsePortal/ActionUseVault's own doc comments, not a second,
+	// independently-aimed search inside the dispatched command. See
+	// avoidThrowTarget's own doc comment for why the target is either the
+	// real, currently LOS-visible avoid-target position or a stale
+	// heard-bearing estimate, never the raw tracked position - a safe
+	// no-op (illegal, like an unconfigured ActionMine) when neither is
+	// available. No reward term of its own: this is a tactic available
+	// to the avoid task, not a distinct goal state the way
+	// ActionUsePortal's dimension change or ActionUseVault's unlock are -
+	// its value shows up indirectly through the avoid task's own
+	// Φ-shaping (reward.go's avoidPhi) once a thrown snowball actually
+	// increases distance from the threat.
+	ActionThrowSnowball
+
 	// NumActions is this environment's ActionSpace().
-	NumActions = int(ActionUseVault) + 1
+	NumActions = int(ActionThrowSnowball) + 1
 )
 
 // actionNames is ActionName's lookup table, colocated with the const block
@@ -402,6 +422,7 @@ var actionNames = map[rl.Action]string{
 	ActionStartSneak:              "start_sneak",
 	ActionStopSneak:               "stop_sneak",
 	ActionUseVault:                "use_vault",
+	ActionThrowSnowball:           "throw_snowball",
 }
 
 // ActionName is the stable, short label for action (e.g. for a Prometheus
@@ -454,6 +475,7 @@ const (
 	fetchRememberedActionName         = "fetchremembered"
 	pillarUpActionName                = "pillarup"
 	useVaultActionName                = "usevault"
+	throwSnowballAtActionName         = "throwsnowballat"
 	startSneakActionName              = "startsneak"
 	stopSneakActionName               = "stopsneak"
 )
@@ -678,6 +700,12 @@ func (e *Environment) resolveDispatch(action rl.Action) (dispatch actionDispatch
 			return actionDispatch{}, false, nil
 		}
 		return actionDispatch{name: useVaultActionName, args: coordArgs(e.vaultX, e.vaultY, e.vaultZ)}, true, nil
+	case ActionThrowSnowball:
+		if !e.actionLegal(ActionThrowSnowball) {
+			return actionDispatch{}, false, nil
+		}
+		tx, ty, tz, _ := e.avoidThrowTarget()
+		return actionDispatch{name: throwSnowballAtActionName, args: coordArgs(tx, ty, tz)}, true, nil
 	default:
 		return actionDispatch{}, false, fmt.Errorf("rlenv: action %d out of range [0, %d)", action, NumActions)
 	}
@@ -813,6 +841,9 @@ func (e *Environment) actionLegal(action rl.Action) bool {
 		return e.cfg.UnlockVaultSearchRadius > 0 && e.vaultVisible &&
 			e.agent.IsEquipped(vaultKeyItemName) &&
 			e.vaultState != "unlocking" && e.vaultState != "ejecting"
+	case ActionThrowSnowball:
+		_, _, _, ok := e.avoidThrowTarget()
+		return ok
 	default:
 		return false
 	}
