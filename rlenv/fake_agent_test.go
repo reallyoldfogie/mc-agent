@@ -72,6 +72,15 @@ type fakeAgent struct {
 	lastThrowProjectileType            models.ProjectileType
 	lastThrowX, lastThrowY, lastThrowZ float64
 
+	// feetBlockName, when non-empty, is what BlockNameAt returns for every
+	// coordinate - docs/plans/29-ancient-city-readiness.md (local to
+	// mc-rsi-trainer and untracked) gap 2's wool-muffling test support.
+	// Unconditional rather than keyed to a specific position (unlike
+	// mineBlockName/frameInteriorBlockName above): every test that sets
+	// this one only cares about "the bot's own feet block," wherever the
+	// bot happens to be, not a specific world layout.
+	feetBlockName string
+
 	// Vault simulation: vaultBlockFound/X/Y/Z is what FindVisibleBlock
 	// reports for blockName=="minecraft:vault" - its own dedicated
 	// branch, not the shared mineBlockName fallback, mirroring
@@ -1534,6 +1543,9 @@ func (f *fakeAgent) Name() string {
 func (f *fakeAgent) BlockNameAt(ix, iy, iz int) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.feetBlockName != "" {
+		return f.feetBlockName
+	}
 	if f.chainBlocks != nil {
 		if name, ok := f.chainBlocks[[3]int{ix, iy, iz}]; ok {
 			return name

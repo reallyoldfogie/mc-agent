@@ -595,6 +595,24 @@ import (
 //	index 124: goalTrialSpawnerActive — 1.0 if
 //	          Config.TrialSpawnerSearchRadius > 0, 0.0 otherwise. Same
 //	          role as goalVaultActive above.
+//	index 125: avoidMuffled — 1.0 if the bot's own current feet block
+//	          (LiveAgent.BlockNameAt at the current, already-floored
+//	          x/y/z) is one of the 16 wool colors, 0.0 otherwise -
+//	          docs/plans/29-ancient-city-readiness.md (local to
+//	          mc-rsi-trainer and untracked) gap 2: wool dampens vibration
+//	          detection in vanilla (BlockTags.DAMPENS_VIBRATIONS,
+//	          confirmed via every wool color's own item-tag data), the
+//	          same underlying mechanism a Warden's vibration sense and a
+//	          sculk sensor/shrieker both use. Deliberately not gated on
+//	          Config.AvoidTargetMobType at all, unlike every other
+//	          avoid-prefixed field above - standing on wool is equally
+//	          real regardless of which task (if any) is active this
+//	          episode, the same "observable regardless of task"
+//	          reasoning lodestoneKnown/avoidHeardWardenKnown already use.
+//	          A purely self-referential local read (the bot's own feet
+//	          block), not a nearby entity's tracked state - none of the
+//	          observation-fairness concerns driving the LOS-gating above
+//	          apply here.
 //
 // Indices 97-101 are new relative to the 97-length observation every
 // policy checkpointed before Phase B was trained against; indices 102-108
@@ -603,15 +621,22 @@ import (
 // for gap 4's compass/lodestone support; indices 114-119 are new again
 // relative to that 114-length observation, for plan 28's vault-unlocking
 // task kind; indices 120-124 are new again relative to that 120-length
-// observation, for plan 28's wave-clearing task kind — no exception from
-// this length's own rule, and additionally zero for every existing config
-// even after upgrading, since vaultDx/Dy/Dz/vaultVisible/goalVaultActive
-// and trialSpawnerDx/Dy/Dz/trialSpawnerVisible/goalTrialSpawnerActive all
-// depend on Config.UnlockVaultSearchRadius/Config.TrialSpawnerSearchRadius,
-// which both default to 0 (vaultKeyHeld reads whatever's actually held,
-// same as avoidHeardWarden*/lodestone* above, and stays zero unless a
-// trial key is actually held).
-const observationSize = 125
+// observation, for plan 28's wave-clearing task kind; index 125 is new
+// again relative to that 125-length observation, for plan 29's
+// wool-muffling support — no exception from this length's own rule, and
+// additionally zero for every existing config even after upgrading, since
+// vaultDx/Dy/Dz/vaultVisible/goalVaultActive and trialSpawnerDx/Dy/Dz/
+// trialSpawnerVisible/goalTrialSpawnerActive all depend on
+// Config.UnlockVaultSearchRadius/Config.TrialSpawnerSearchRadius, which
+// both default to 0 (vaultKeyHeld reads whatever's actually held, same as
+// avoidHeardWarden*/lodestone* above, and stays zero unless a trial key is
+// actually held) — avoidMuffled is the one exception to that "zero unless
+// configured" half of the rule specifically, since it's deliberately
+// ungated on any config field, but it's still a real, zero-valued boolean
+// like any other (standing on wool by coincidence costs nothing extra to
+// represent), not a behavior change for any existing policy that's simply
+// never stood on wool during evaluation.
+const observationSize = 126
 
 // NormalizedObservation's scales (Config.NormalizeObservation): every feature
 // divided by the largest magnitude it normally takes, so they all land near
@@ -642,7 +667,7 @@ const (
 // 14-16). yaw/pitch are float64 to match models.Position.GetPosition's
 // return type; every feature in Values is float32 regardless
 // (rl.Observation's contract).
-func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool, avoidX, avoidY, avoidZ float64, avoidVisible, avoidActive bool, wardenAnger int32, wardenRoaring, wardenApplicable bool, heardWardenX, heardWardenY, heardWardenZ, heardWardenAgeSeconds float64, heardWardenKnown bool, lodestoneX, lodestoneY, lodestoneZ float64, lodestoneSameDimension, lodestoneKnownIn bool, vaultX, vaultY, vaultZ float64, vaultVisible, vaultKeyHeld, vaultActive bool, trialSpawnerX, trialSpawnerY, trialSpawnerZ float64, trialSpawnerVisible, trialSpawnerActive bool) rl.Observation {
+func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool, avoidX, avoidY, avoidZ float64, avoidVisible, avoidActive bool, wardenAnger int32, wardenRoaring, wardenApplicable bool, heardWardenX, heardWardenY, heardWardenZ, heardWardenAgeSeconds float64, heardWardenKnown bool, lodestoneX, lodestoneY, lodestoneZ float64, lodestoneSameDimension, lodestoneKnownIn bool, vaultX, vaultY, vaultZ float64, vaultVisible, vaultKeyHeld, vaultActive bool, trialSpawnerX, trialSpawnerY, trialSpawnerZ float64, trialSpawnerVisible, trialSpawnerActive bool, avoidMuffled bool) rl.Observation {
 	known := float32(0)
 	if healthKnown {
 		known = 1
@@ -891,6 +916,7 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 				trialSpawnerDz / obsDistanceScale,
 				trialSpawnerVisibleFlag,
 				boolToFloat32(trialSpawnerActive),
+				boolToFloat32(avoidMuffled),
 			},
 		}
 	}
@@ -1021,6 +1047,7 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 			trialSpawnerDz,
 			trialSpawnerVisibleFlag,
 			boolToFloat32(trialSpawnerActive),
+			boolToFloat32(avoidMuffled),
 		},
 	}
 }

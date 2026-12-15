@@ -84,13 +84,14 @@ func TestObservationSizeAndActionSpace(t *testing.T) {
 	// goalVaultActive, added by docs/plans/28-trial-chamber-readiness.md
 	// (local/untracked) gap 3; 120-124 are trialSpawnerDx/Dy/Dz/
 	// trialSpawnerVisible/goalTrialSpawnerActive, added by that same
-	// plan's gap 1 — see observation.go's own doc comment on
-	// observationSize for the full layout. This exact value is also what
-	// makes cmd/rl-train's EnvironmentID ("mc-agent-rlenv:actions=%d:obs=%d")
-	// automatically reject an old checkpoint trained against a shorter
-	// observation.
-	if got := env.ObservationSize(); got != 125 {
-		t.Fatalf("ObservationSize() = %d, want 125", got)
+	// plan's gap 1; 125 is avoidMuffled, added by docs/plans/
+	// 29-ancient-city-readiness.md (local/untracked) gap 2 — see
+	// observation.go's own doc comment on observationSize for the full
+	// layout. This exact value is also what makes cmd/rl-train's
+	// EnvironmentID ("mc-agent-rlenv:actions=%d:obs=%d") automatically
+	// reject an old checkpoint trained against a shorter observation.
+	if got := env.ObservationSize(); got != 126 {
+		t.Fatalf("ObservationSize() = %d, want 126", got)
 	}
 	if got := env.ActionSpace(); got != rlenv.NumActions {
 		t.Fatalf("ActionSpace() = %d, want %d", got, rlenv.NumActions)
@@ -4795,6 +4796,47 @@ func TestStepAvoidFailureDoesNotFireWhenWardenBelowAngryThreshold(t *testing.T) 
 	}
 	if got := env.DoneReason(); got == "avoid_failure" {
 		t.Fatalf("DoneReason() = %q, want anything but that", got)
+	}
+}
+
+// docs/plans/29-ancient-city-readiness.md (local to mc-rsi-trainer and
+// untracked) gap 2: avoidMuffled (observation index 125) reflects
+// whether the bot's own current feet block is wool - deliberately
+// ungated on Config.AvoidTargetMobType, unlike every other
+// avoid-prefixed observation field, so both tests below leave the avoid
+// task entirely unconfigured.
+
+func TestStepAvoidMuffledSetWhenStandingOnWool(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.feetBlockName = "minecraft:red_wool"
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[125]; got != 1 {
+		t.Fatalf("avoidMuffled = %v, want 1 (standing on red_wool)", got)
+	}
+}
+
+func TestStepAvoidMuffledNotSetWhenNotStandingOnWool(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.feetBlockName = "minecraft:stone"
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[125]; got != 0 {
+		t.Fatalf("avoidMuffled = %v, want 0 (standing on stone)", got)
 	}
 }
 

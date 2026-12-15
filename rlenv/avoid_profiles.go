@@ -168,3 +168,20 @@ func isWardenMobType(mobType string) bool {
 	name = strings.TrimPrefix(name, "minecraft:")
 	return name == "warden"
 }
+
+// isWoolBlockName reports whether blockName (as LiveAgent.BlockNameAt
+// returns it, e.g. "minecraft:red_wool") is one of the 16 wool colors -
+// docs/plans/29-ancient-city-readiness.md (local to mc-rsi-trainer,
+// untracked) gap 2's one-line data check: every wool color's own item
+// data (mc-data-gen) carries the minecraft:dampens_vibrations tag
+// (confirmed against data/1.21.11/items/minecraft/magenta_wool.json,
+// representative of all 16), and all 16 share this exact "_wool"
+// block-name suffix - there is no separate plain "minecraft:wool" block
+// to also match. A suffix check, not a full tag-registry lookup, the
+// same pragmatic "match the known name(s) directly" approach
+// vaultBlockName/isWardenMobType already use elsewhere in this codebase.
+func isWoolBlockName(blockName string) bool {
+	name := strings.ToLower(strings.TrimSpace(blockName))
+	name = strings.TrimPrefix(name, "minecraft:")
+	return strings.HasSuffix(name, "_wool")
+}
