@@ -613,6 +613,21 @@ import (
 //	          block), not a nearby entity's tracked state - none of the
 //	          observation-fairness concerns driving the LOS-gating above
 //	          apply here.
+//	index 126: sculkWarningLevelNorm — the mirrored vanilla
+//	          SculkShriekerWarningManager warning level (0-4, divided by
+//	          sculkWarningLevelMax), tracked per-episode by
+//	          Environment.updateSculkWarningLevel from sculk-shriek world
+//	          events within 16 blocks (suppressed by a 10s re-increase
+//	          cooldown or an already-nearby Warden) and decaying by 1
+//	          every 10 minutes with no new shriek - docs/plans/
+//	          29-ancient-city-readiness.md (local to mc-rsi-trainer and
+//	          untracked) gap 1. Corrected to a direct, authoritative
+//	          reading whenever one of the Warden's own 4 nearby-warning
+//	          sounds (entity.warden.nearby_close/_closer/_closest/
+//	          listening_angry) is heard. Deliberately not gated on
+//	          Config.AvoidTargetMobType, the same way avoidMuffled isn't -
+//	          a sculk shriek is equally real regardless of which task is
+//	          active.
 //
 // Indices 97-101 are new relative to the 97-length observation every
 // policy checkpointed before Phase B was trained against; indices 102-108
@@ -623,20 +638,23 @@ import (
 // task kind; indices 120-124 are new again relative to that 120-length
 // observation, for plan 28's wave-clearing task kind; index 125 is new
 // again relative to that 125-length observation, for plan 29's
-// wool-muffling support — no exception from this length's own rule, and
-// additionally zero for every existing config even after upgrading, since
+// wool-muffling support; index 126 is new again relative to that
+// 126-length observation, for the same plan's warning-level mirror — no
+// exception from this length's own rule, and additionally zero for every
+// existing config even after upgrading, since
 // vaultDx/Dy/Dz/vaultVisible/goalVaultActive and trialSpawnerDx/Dy/Dz/
 // trialSpawnerVisible/goalTrialSpawnerActive all depend on
 // Config.UnlockVaultSearchRadius/Config.TrialSpawnerSearchRadius, which
 // both default to 0 (vaultKeyHeld reads whatever's actually held, same as
 // avoidHeardWarden*/lodestone* above, and stays zero unless a trial key is
-// actually held) — avoidMuffled is the one exception to that "zero unless
-// configured" half of the rule specifically, since it's deliberately
-// ungated on any config field, but it's still a real, zero-valued boolean
-// like any other (standing on wool by coincidence costs nothing extra to
-// represent), not a behavior change for any existing policy that's simply
-// never stood on wool during evaluation.
-const observationSize = 126
+// actually held) — avoidMuffled and sculkWarningLevelNorm are the two
+// exceptions to that "zero unless configured" half of the rule
+// specifically, since both are deliberately ungated on any config field,
+// but each is still a real, zero-valued feature like any other (standing
+// on wool, or a shrieker firing nearby, by coincidence costs nothing
+// extra to represent), not a behavior change for any existing policy
+// that's simply never encountered either during evaluation.
+const observationSize = 127
 
 // NormalizedObservation's scales (Config.NormalizeObservation): every feature
 // divided by the largest magnitude it normally takes, so they all land near
@@ -656,6 +674,11 @@ const (
 	// one, matching the plan's own "goes stale" framing without needing
 	// an unbounded scale.
 	wardenHeardAgeCapSeconds = 30
+	// sculkWarningLevelMax normalizes sculkWarningLevelNorm to [0, 1] -
+	// docs/plans/29-ancient-city-readiness.md (local to mc-rsi-trainer,
+	// untracked) gap 1's warning-level mirror, vanilla
+	// SculkShriekerWarningManager's own MAX_WARNING_LEVEL.
+	sculkWarningLevelMax = 4
 )
 
 // buildObservation constructs the fixed-length feature vector described
@@ -667,7 +690,7 @@ const (
 // 14-16). yaw/pitch are float64 to match models.Position.GetPosition's
 // return type; every feature in Values is float32 regardless
 // (rl.Observation's contract).
-func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool, avoidX, avoidY, avoidZ float64, avoidVisible, avoidActive bool, wardenAnger int32, wardenRoaring, wardenApplicable bool, heardWardenX, heardWardenY, heardWardenZ, heardWardenAgeSeconds float64, heardWardenKnown bool, lodestoneX, lodestoneY, lodestoneZ float64, lodestoneSameDimension, lodestoneKnownIn bool, vaultX, vaultY, vaultZ float64, vaultVisible, vaultKeyHeld, vaultActive bool, trialSpawnerX, trialSpawnerY, trialSpawnerZ float64, trialSpawnerVisible, trialSpawnerActive bool, avoidMuffled bool) rl.Observation {
+func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool, avoidX, avoidY, avoidZ float64, avoidVisible, avoidActive bool, wardenAnger int32, wardenRoaring, wardenApplicable bool, heardWardenX, heardWardenY, heardWardenZ, heardWardenAgeSeconds float64, heardWardenKnown bool, lodestoneX, lodestoneY, lodestoneZ float64, lodestoneSameDimension, lodestoneKnownIn bool, vaultX, vaultY, vaultZ float64, vaultVisible, vaultKeyHeld, vaultActive bool, trialSpawnerX, trialSpawnerY, trialSpawnerZ float64, trialSpawnerVisible, trialSpawnerActive bool, avoidMuffled bool, sculkWarningLevelNorm float32) rl.Observation {
 	known := float32(0)
 	if healthKnown {
 		known = 1
@@ -917,6 +940,7 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 				trialSpawnerVisibleFlag,
 				boolToFloat32(trialSpawnerActive),
 				boolToFloat32(avoidMuffled),
+				sculkWarningLevelNorm,
 			},
 		}
 	}
@@ -1048,6 +1072,7 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 			trialSpawnerVisibleFlag,
 			boolToFloat32(trialSpawnerActive),
 			boolToFloat32(avoidMuffled),
+			sculkWarningLevelNorm,
 		},
 	}
 }

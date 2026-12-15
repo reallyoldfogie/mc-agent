@@ -150,6 +150,25 @@ func (w *worldHandler) ParseExplosion(p pk.Packet) (hasKnockback bool, knockback
 	return true, float64(kb.X), float64(kb.Y), float64(kb.Z), nil
 }
 
+// ParseWorldEvent parses the ClientboundWorldEvent packet (also called
+// "Level Event" in some protocol docs) — a fixed-vocabulary world
+// sound/particle event keyed by a numeric effect ID, used by
+// docs/plans/29-ancient-city-readiness.md (local to mc-rsi-trainer,
+// untracked) gap 1 to recognize eventID 3007 (SCULK_SHRIEKS). pos is
+// the block position the event is centered on; data is an
+// effect-specific extra parameter (unused by every effect this
+// codebase currently recognizes); global reports whether every player
+// in the world should perceive it regardless of distance (vanilla's
+// "disable relative volume" flag).
+func (w *worldHandler) ParseWorldEvent(p pk.Packet) (eventID int32, pos models.V3, data int32, global bool, err error) {
+	pkt := cb.NewWorldEvent()
+	if err = pkt.Scan(p); err != nil {
+		return 0, models.V3{}, 0, false, common.ErrPacketParse{PacketName: "WorldEvent", Cause: err}
+	}
+	pos = models.V3{X: float64(pkt.Location.X), Y: float64(pkt.Location.Y), Z: float64(pkt.Location.Z)}
+	return int32(pkt.EffectId), pos, int32(pkt.Data), bool(pkt.Global), nil
+}
+
 // ParseDifficulty parses the ClientboundChangeDifficulty packet.
 func (w *worldHandler) ParseDifficulty(p pk.Packet) (difficulty uint8, locked bool, err error) {
 	pkt := cb.NewDifficulty()

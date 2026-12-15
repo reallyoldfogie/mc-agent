@@ -362,6 +362,22 @@ type fakeAgent struct {
 	heardWardenAge   float64
 	heardWardenKnown bool
 
+	// Gap 1 simulation (docs/plans/29-ancient-city-readiness.md, local to
+	// mc-rsi-trainer and untracked): a simulated sculk-shriek sighting
+	// and a simulated direct Warden nearby-warning sound, each with its
+	// own sequence number so a test can simulate several distinct events
+	// landing before one poll - see setSculkShriek/setSculkWarningSound
+	// and agent.GetLastSculkShriek/GetLastSculkWarningSound's own doc
+	// comments for why these are sequence-numbered.
+	sculkShriekX, sculkShriekY, sculkShriekZ float64
+	sculkShriekAge                           float64
+	sculkShriekSeq                           uint64
+	sculkShriekKnown                         bool
+	sculkWarningLevel                        int
+	sculkWarningAge                          float64
+	sculkWarningSeq                          uint64
+	sculkWarningKnown                        bool
+
 	// Simulated bound-compass "fix" for GetHeldLodestoneTarget
 	// (docs/plans/27-stealth-avoidance-task-kind.md gap 4, local to
 	// mc-rsi-trainer and untracked) - one-time GlobalPos state, same
@@ -758,6 +774,30 @@ func (f *fakeAgent) setHeardWardenSound(x, y, z, secondsAgo float64) {
 	f.heardWardenX, f.heardWardenY, f.heardWardenZ = x, y, z
 	f.heardWardenAge = secondsAgo
 	f.heardWardenKnown = true
+	f.mu.Unlock()
+}
+
+// setSculkShriek simulates a newly-recognized sculk-shriek world event at
+// (x, y, z), secondsAgo seconds ago - advances the sequence number each
+// call, so a test can simulate several distinct shrieks.
+func (f *fakeAgent) setSculkShriek(x, y, z, secondsAgo float64) {
+	f.mu.Lock()
+	f.sculkShriekX, f.sculkShriekY, f.sculkShriekZ = x, y, z
+	f.sculkShriekAge = secondsAgo
+	f.sculkShriekSeq++
+	f.sculkShriekKnown = true
+	f.mu.Unlock()
+}
+
+// setSculkWarningSound simulates a newly-recognized direct Warden
+// nearby-warning sound announcing level, secondsAgo seconds ago -
+// advances the sequence number each call.
+func (f *fakeAgent) setSculkWarningSound(level int, secondsAgo float64) {
+	f.mu.Lock()
+	f.sculkWarningLevel = level
+	f.sculkWarningAge = secondsAgo
+	f.sculkWarningSeq++
+	f.sculkWarningKnown = true
 	f.mu.Unlock()
 }
 
@@ -1203,6 +1243,30 @@ func (f *fakeAgent) GetLastHeardWardenSound() (x, y, z, secondsAgo float64, know
 		return 0, 0, 0, 0, false
 	}
 	return f.heardWardenX, f.heardWardenY, f.heardWardenZ, f.heardWardenAge, true
+}
+
+// GetLastSculkShriek reports the simulated sculk-shriek sighting -
+// known=false if setSculkShriek was never called, matching
+// agent.GetLastSculkShriek's own contract.
+func (f *fakeAgent) GetLastSculkShriek() (x, y, z, secondsAgo float64, seq uint64, known bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.sculkShriekKnown {
+		return 0, 0, 0, 0, 0, false
+	}
+	return f.sculkShriekX, f.sculkShriekY, f.sculkShriekZ, f.sculkShriekAge, f.sculkShriekSeq, true
+}
+
+// GetLastSculkWarningSound reports the simulated direct warning-sound
+// reading - known=false if setSculkWarningSound was never called,
+// matching agent.GetLastSculkWarningSound's own contract.
+func (f *fakeAgent) GetLastSculkWarningSound() (level int, secondsAgo float64, seq uint64, known bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.sculkWarningKnown {
+		return 0, 0, 0, false
+	}
+	return f.sculkWarningLevel, f.sculkWarningAge, f.sculkWarningSeq, true
 }
 
 // GetHeldLodestoneTarget reports the simulated bound-compass "fix" —

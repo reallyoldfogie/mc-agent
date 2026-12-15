@@ -114,6 +114,12 @@ func (a *agent) handlers() []bot.PacketHandler {
 			F:        a.onExplosion,
 		},
 		{
+			ID:       a.packetMgr.GetClientboundPacketID("ClientboundWorldEvent"),
+			Name:     "ClientboundWorldEvent",
+			Priority: 0,
+			F:        a.onWorldEvent,
+		},
+		{
 			ID:       a.packetMgr.GetClientboundPacketID("ClientboundSetPassengers"),
 			Name:     "ClientboundSetPassengers",
 			Priority: 0,

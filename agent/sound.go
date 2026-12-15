@@ -63,6 +63,14 @@ func (a *agent) onSoundPacket(p pk.Packet) error {
 			// tracking - see GetLastHeardWardenSound.
 			a.recordHeardWardenSound(fx, fy, fz)
 			a.logf("[onSoundPacket] Warden sound %q heard at (%.2f, %.2f, %.2f)", name, fx, fy, fz)
+		case sculkWarningSoundLevel(name) > 0:
+			// A direct, authoritative read of the bot's own
+			// vanilla warning level (1-4) - docs/plans/
+			// 29-ancient-city-readiness.md (local to mc-rsi-trainer and
+			// untracked) gap 1's Part 4d. See GetLastSculkWarningSound.
+			level := sculkWarningSoundLevel(name)
+			a.recordSculkWarningSound(level)
+			a.logf("[onSoundPacket] sculk warning sound %q heard -> level %d", name, level)
 		}
 	}
 

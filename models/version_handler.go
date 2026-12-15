@@ -570,6 +570,18 @@ type WorldHandler interface {
 	// unconditionally).
 	ParseExplosion(p pk.Packet) (hasKnockback bool, knockbackX, knockbackY, knockbackZ float64, err error)
 
+	// ParseWorldEvent parses the ClientboundWorldEvent packet (also
+	// called "Level Event" in some protocol docs) — a fixed-vocabulary
+	// world sound/particle event keyed by a numeric effect ID, used by
+	// docs/plans/29-ancient-city-readiness.md (local to mc-rsi-trainer,
+	// untracked) gap 1 to recognize eventID 3007 (SCULK_SHRIEKS). pos is
+	// the block position the event is centered on; data is an
+	// effect-specific extra parameter (unused by every effect this
+	// codebase currently recognizes); global reports whether every
+	// player in the world should perceive it regardless of distance
+	// (vanilla's "disable relative volume" flag).
+	ParseWorldEvent(p pk.Packet) (eventID int32, pos V3, data int32, global bool, err error)
+
 	// ParseDifficulty parses the ClientboundChangeDifficulty packet.
 	ParseDifficulty(p pk.Packet) (difficulty uint8, locked bool, err error)
 

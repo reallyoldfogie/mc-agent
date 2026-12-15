@@ -114,6 +114,24 @@ type LiveAgent interface {
 	// all - hearing doesn't require seeing or even targeting a Warden.
 	GetLastHeardWardenSound() (x, y, z, secondsAgo float64, known bool)
 
+	// GetLastSculkShriek reports the position, age (seconds since
+	// heard), and monotonic sequence number of the most recently
+	// recognized sculk-shriek world event - see
+	// agent.GetLastSculkShriek's own doc comment (docs/plans/
+	// 29-ancient-city-readiness.md, local to mc-rsi-trainer and
+	// untracked, gap 1). known is false if none has ever happened this
+	// connection. Not gated on any config at all, the same way
+	// GetLastHeardWardenSound isn't.
+	GetLastSculkShriek() (x, y, z, secondsAgo float64, seq uint64, known bool)
+
+	// GetLastSculkWarningSound reports the level (1-4), age (seconds
+	// since heard), and monotonic sequence number of the most recently
+	// recognized Warden nearby-warning sound - see
+	// agent.GetLastSculkWarningSound's own doc comment (same plan, gap
+	// 1, Part 4d). known is false if none has ever been heard this
+	// connection.
+	GetLastSculkWarningSound() (level int, secondsAgo float64, seq uint64, known bool)
+
 	// GetHeldLodestoneTarget reports the GlobalPos a currently held or
 	// offhand compass is bound to, if any - see
 	// agent.GetHeldLodestoneTarget's own doc comment (docs/plans/

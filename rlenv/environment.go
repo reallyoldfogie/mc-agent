@@ -501,6 +501,28 @@ type Environment struct {
 	// instead.
 	avoidStepsSurvived int
 
+	// sculkWarningLevel/sculkLastIncreaseAt/sculkLastChangeAt/
+	// sculkLastSeenShriekSeq/sculkLastSeenWarningSoundSeq implement
+	// docs/plans/29-ancient-city-readiness.md's (local to mc-rsi-trainer,
+	// untracked) gap 1 vanilla SculkShriekerWarningManager mirror -
+	// per-episode state, reset in Reset, updated once per Step by
+	// updateSculkWarningLevel. sculkWarningLevel is the mirrored level
+	// itself (0-4, clamped); sculkLastIncreaseAt gates the 10s
+	// re-increase cooldown (zero value = no cooldown active yet this
+	// episode); sculkLastChangeAt is the base time for the independent
+	// 10-minute decay cooldown, advanced on every increase, decrease, or
+	// direct-sound correction; sculkLastSeenShriekSeq/
+	// sculkLastSeenWarningSoundSeq are the agent-level sequence numbers
+	// already consumed, so a shriek or warning sound already processed
+	// is never double-applied (see agent.GetLastSculkShriek/
+	// GetLastSculkWarningSound's own doc comments for why they're
+	// sequence-numbered rather than just timestamped).
+	sculkWarningLevel            int32
+	sculkLastIncreaseAt          time.Time
+	sculkLastChangeAt            time.Time
+	sculkLastSeenShriekSeq       uint64
+	sculkLastSeenWarningSoundSeq uint64
+
 	// creeperEntityID/creeperX/Y/Z/creeperVisible cache the last-resolved
 	// nearest visible creeper instance (see refreshCreeperTarget) — the
 	// creeper-gunpowder-task analogue of combatEntityID/combatX/Y/Z/
@@ -1072,6 +1094,17 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	}
 	e.prevAvoidPhi = avoidPhi(e.avoidDangerDistanceNow(x, y, z), avoidProfileFor(e.cfg.AvoidTargetMobType).SafeRadius)
 	e.avoidStepsSurvived = 0
+	// Reset the sculk warning-level mirror to 0 for the new episode, and
+	// baseline the agent-level sequence numbers to whatever they already
+	// are, so a shriek/warning sound from before this Reset is never
+	// replayed into the new episode by updateSculkWarningLevel.
+	e.sculkWarningLevel = 0
+	e.sculkLastIncreaseAt = time.Time{}
+	e.sculkLastChangeAt = time.Time{}
+	_, _, _, _, shriekSeq, _ := e.agent.GetLastSculkShriek()
+	e.sculkLastSeenShriekSeq = shriekSeq
+	_, _, warningSoundSeq, _ := e.agent.GetLastSculkWarningSound()
+	e.sculkLastSeenWarningSoundSeq = warningSoundSeq
 	if err := e.refreshCreeperTarget(ctx); err != nil {
 		return rl.Observation{}, err
 	}
@@ -1102,7 +1135,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	wardenAnger, wardenRoaring, wardenApplicable := e.wardenAngerAndPose()
 	heardWardenX, heardWardenY, heardWardenZ, heardWardenAge, heardWardenKnown := e.heardWardenSoundNow()
 	lodestoneX, lodestoneY, lodestoneZ, lodestoneSameDimension, lodestoneKnown := e.lodestoneTargetNow()
-	obs := buildObservation(x, y, z, yaw, pitch, resetGoalX, resetGoalY, resetGoalZ, health, food, saturation, healthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, e.goToTargetActive(), e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", wardenAnger, wardenRoaring, wardenApplicable, heardWardenX, heardWardenY, heardWardenZ, heardWardenAge, heardWardenKnown, lodestoneX, lodestoneY, lodestoneZ, lodestoneSameDimension, lodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0, e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible, e.cfg.TrialSpawnerSearchRadius > 0, e.avoidMuffledNow(x, y, z))
+	obs := buildObservation(x, y, z, yaw, pitch, resetGoalX, resetGoalY, resetGoalZ, health, food, saturation, healthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, e.goToTargetActive(), e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", wardenAnger, wardenRoaring, wardenApplicable, heardWardenX, heardWardenY, heardWardenZ, heardWardenAge, heardWardenKnown, lodestoneX, lodestoneY, lodestoneZ, lodestoneSameDimension, lodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0, e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible, e.cfg.TrialSpawnerSearchRadius > 0, e.avoidMuffledNow(x, y, z), e.sculkWarningLevelNormNow())
 	// Seed Config.StuckTimeout's baseline with this episode's starting
 	// observation, not nil — a bot that's already idle from the very first
 	// Step (nothing moved it since Reset) should count toward the timeout
@@ -1586,6 +1619,117 @@ func (e *Environment) avoidThrowTarget() (x, y, z float64, ok bool) {
 // (if any) is active this episode.
 func (e *Environment) avoidMuffledNow(x, y, z float64) bool {
 	return isWoolBlockName(e.agent.BlockNameAt(int(x), int(y), int(z)))
+}
+
+// sculkShriekDetectRadiusBlocks/sculkWarnIncreaseCooldownSeconds/
+// sculkWarnWardenRangeBlocks/sculkWarnDecreaseCooldownSeconds mirror
+// vanilla SculkShriekerWarningManager's own constants (docs/plans/
+// 29-ancient-city-readiness.md's "Resolved" section, local to
+// mc-rsi-trainer and untracked, gap 1) - 200 ticks/10s, 48 blocks, 12000
+// ticks/10min, converted to real-time seconds to match this codebase's
+// own wall-clock convention for every other heard/age-style field (see
+// wardenHeardAgeCapSeconds).
+const (
+	sculkShriekDetectRadiusBlocks    = 16
+	sculkWarnIncreaseCooldownSeconds = 10
+	sculkWarnWardenRangeBlocks       = 48
+	sculkWarnDecreaseCooldownSeconds = 600
+)
+
+// sculkWarningMirrorState is the per-episode state updateSculkWarningLevel
+// advances - pulled out of *Environment itself so nextSculkWarningState's
+// pure decision logic can be unit-tested without a live agent.
+type sculkWarningMirrorState struct {
+	level          int32
+	lastIncreaseAt time.Time
+	lastChangeAt   time.Time
+}
+
+// nextSculkWarningState computes the next sculkWarningMirrorState given
+// the current one, this call's already-resolved facts, and wall-clock
+// time now - the vanilla SculkShriekerWarningManager mirror's pure
+// algorithm (docs/plans/29-ancient-city-readiness.md, local to
+// mc-rsi-trainer and untracked, gap 1). newShriek/shriekWithinRange/
+// wardenNearby and newWarningSound/warningSoundLevel are this call's
+// already-decided inputs - the caller (updateSculkWarningLevel) is
+// responsible for deciding "is this shriek/sound new since the last
+// call" via sequence numbers; this function only applies vanilla's own
+// rules once that's already settled. A direct warning-sound reading is
+// applied after, and so takes priority over, a same-call shriek-driven
+// increase - "prefer it over the mirrored counter whenever available."
+func nextSculkWarningState(cur sculkWarningMirrorState, now time.Time, newShriek, shriekWithinRange, wardenNearby bool, newWarningSound bool, warningSoundLevel int) sculkWarningMirrorState {
+	next := cur
+	if newShriek && shriekWithinRange && !wardenNearby {
+		onCooldown := !cur.lastIncreaseAt.IsZero() && now.Sub(cur.lastIncreaseAt).Seconds() < sculkWarnIncreaseCooldownSeconds
+		if !onCooldown {
+			if next.level < sculkWarningLevelMax {
+				next.level++
+			}
+			next.lastIncreaseAt = now
+			next.lastChangeAt = now
+		}
+	}
+	if newWarningSound {
+		lvl := int32(warningSoundLevel)
+		if lvl > sculkWarningLevelMax {
+			lvl = sculkWarningLevelMax
+		}
+		next.level = lvl
+		next.lastChangeAt = now
+	}
+	if next.level > 0 && !next.lastChangeAt.IsZero() && now.Sub(next.lastChangeAt).Seconds() >= sculkWarnDecreaseCooldownSeconds {
+		next.level--
+		next.lastChangeAt = now
+	}
+	return next
+}
+
+// updateSculkWarningLevel advances the vanilla SculkShriekerWarningManager
+// mirror (docs/plans/29-ancient-city-readiness.md, local to
+// mc-rsi-trainer and untracked, gap 1) by one Step/Reset's worth of
+// real time, given the bot's own current x, y, z. Resolves at most one
+// new sculk-shriek sighting and one new direct warning-sound reading
+// per call (each already sequence-numbered at the agent level, so a
+// sighting/sound already consumed on an earlier call is never
+// reprocessed - see agent.GetLastSculkShriek/GetLastSculkWarningSound's
+// own doc comments), then hands the resolved facts to
+// nextSculkWarningState for the actual decision. Always safe to call
+// regardless of Config.AvoidTargetMobType, the same way avoidMuffledNow
+// is.
+func (e *Environment) updateSculkWarningLevel(x, y, z float64) {
+	now := time.Now()
+
+	var newShriek, shriekWithinRange, wardenNearby bool
+	if sx, sy, sz, _, seq, known := e.agent.GetLastSculkShriek(); known && seq != e.sculkLastSeenShriekSeq {
+		e.sculkLastSeenShriekSeq = seq
+		newShriek = true
+		dx, dy, dz := sx-x, sy-y, sz-z
+		shriekWithinRange = math.Sqrt(dx*dx+dy*dy+dz*dz) <= sculkShriekDetectRadiusBlocks
+		if typeID, ok := e.agent.GetEntityTypeID("warden"); ok {
+			if _, dist, found := e.agent.FindNearestEntityByType(typeID, x, y, z, false); found && dist <= sculkWarnWardenRangeBlocks {
+				wardenNearby = true
+			}
+		}
+	}
+
+	var newWarningSound bool
+	var warningSoundLevel int
+	if level, _, seq, known := e.agent.GetLastSculkWarningSound(); known && seq != e.sculkLastSeenWarningSoundSeq {
+		e.sculkLastSeenWarningSoundSeq = seq
+		newWarningSound = true
+		warningSoundLevel = level
+	}
+
+	cur := sculkWarningMirrorState{level: e.sculkWarningLevel, lastIncreaseAt: e.sculkLastIncreaseAt, lastChangeAt: e.sculkLastChangeAt}
+	next := nextSculkWarningState(cur, now, newShriek, shriekWithinRange, wardenNearby, newWarningSound, warningSoundLevel)
+	e.sculkWarningLevel, e.sculkLastIncreaseAt, e.sculkLastChangeAt = next.level, next.lastIncreaseAt, next.lastChangeAt
+}
+
+// sculkWarningLevelNormNow returns the current mirrored warning level
+// (see updateSculkWarningLevel) normalized to [0, 1] for the
+// observation vector.
+func (e *Environment) sculkWarningLevelNormNow() float32 {
+	return float32(e.sculkWarningLevel) / sculkWarningLevelMax
 }
 
 // lodestoneTargetNow resolves a currently held/offhand bound compass's
@@ -4117,7 +4261,8 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	stepWardenAnger, stepWardenRoaring, stepWardenApplicable := e.wardenAngerAndPose()
 	stepHeardWardenX, stepHeardWardenY, stepHeardWardenZ, stepHeardWardenAge, stepHeardWardenKnown := e.heardWardenSoundNow()
 	stepLodestoneX, stepLodestoneY, stepLodestoneZ, stepLodestoneSameDimension, stepLodestoneKnown := e.lodestoneTargetNow()
-	obs := buildObservation(x, y, z, yaw, pitch, goalX, goalY, goalZ, newHealth, food, saturation, newHealthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, gotoActive, e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", stepWardenAnger, stepWardenRoaring, stepWardenApplicable, stepHeardWardenX, stepHeardWardenY, stepHeardWardenZ, stepHeardWardenAge, stepHeardWardenKnown, stepLodestoneX, stepLodestoneY, stepLodestoneZ, stepLodestoneSameDimension, stepLodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0, e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible, e.cfg.TrialSpawnerSearchRadius > 0, e.avoidMuffledNow(x, y, z))
+	e.updateSculkWarningLevel(x, y, z)
+	obs := buildObservation(x, y, z, yaw, pitch, goalX, goalY, goalZ, newHealth, food, saturation, newHealthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, gotoActive, e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", stepWardenAnger, stepWardenRoaring, stepWardenApplicable, stepHeardWardenX, stepHeardWardenY, stepHeardWardenZ, stepHeardWardenAge, stepHeardWardenKnown, stepLodestoneX, stepLodestoneY, stepLodestoneZ, stepLodestoneSameDimension, stepLodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0, e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible, e.cfg.TrialSpawnerSearchRadius > 0, e.avoidMuffledNow(x, y, z), e.sculkWarningLevelNormNow())
 
 	// Config.StuckTimeout: force the episode done once too many consecutive
 	// Steps have reproduced the exact same observation — see its doc

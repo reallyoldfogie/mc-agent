@@ -84,14 +84,16 @@ func TestObservationSizeAndActionSpace(t *testing.T) {
 	// goalVaultActive, added by docs/plans/28-trial-chamber-readiness.md
 	// (local/untracked) gap 3; 120-124 are trialSpawnerDx/Dy/Dz/
 	// trialSpawnerVisible/goalTrialSpawnerActive, added by that same
-	// plan's gap 1; 125 is avoidMuffled, added by docs/plans/
-	// 29-ancient-city-readiness.md (local/untracked) gap 2 — see
-	// observation.go's own doc comment on observationSize for the full
-	// layout. This exact value is also what makes cmd/rl-train's
-	// EnvironmentID ("mc-agent-rlenv:actions=%d:obs=%d") automatically
-	// reject an old checkpoint trained against a shorter observation.
-	if got := env.ObservationSize(); got != 126 {
-		t.Fatalf("ObservationSize() = %d, want 126", got)
+	// plan's gap 1; 125 is avoidMuffled, and 126 is
+	// sculkWarningLevelNorm, both added by docs/plans/
+	// 29-ancient-city-readiness.md (local/untracked) gaps 2 and 1
+	// respectively — see observation.go's own doc comment on
+	// observationSize for the full layout. This exact value is also what
+	// makes cmd/rl-train's EnvironmentID
+	// ("mc-agent-rlenv:actions=%d:obs=%d") automatically reject an old
+	// checkpoint trained against a shorter observation.
+	if got := env.ObservationSize(); got != 127 {
+		t.Fatalf("ObservationSize() = %d, want 127", got)
 	}
 	if got := env.ActionSpace(); got != rlenv.NumActions {
 		t.Fatalf("ActionSpace() = %d, want %d", got, rlenv.NumActions)
@@ -4837,6 +4839,114 @@ func TestStepAvoidMuffledNotSetWhenNotStandingOnWool(t *testing.T) {
 	}
 	if got := result.Observation.Values[125]; got != 0 {
 		t.Fatalf("avoidMuffled = %v, want 0 (standing on stone)", got)
+	}
+}
+
+// docs/plans/29-ancient-city-readiness.md (local to mc-rsi-trainer and
+// untracked) gap 1: sculkWarningLevelNorm (observation index 126) -
+// Step-level integration over updateSculkWarningLevel/
+// nextSculkWarningState (the pure decision logic itself is covered
+// directly, without any agent, by sculk_warning_internal_test.go).
+// Deliberately ungated on Config.AvoidTargetMobType, like avoidMuffled,
+// so every test here leaves the avoid task entirely unconfigured except
+// where the test is specifically about Warden-nearby suppression.
+
+func TestStepSculkShriekWithinRangeIncreasesWarningLevel(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	agent.setSculkShriek(5, 0, 5, 0) // distance ~7.07, within sculkShriekDetectRadiusBlocks
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got, want := result.Observation.Values[126], float32(0.25); got != want {
+		t.Fatalf("sculkWarningLevelNorm = %v, want %v (level 1 of 4)", got, want)
+	}
+}
+
+func TestStepSculkShriekOutOfRangeDoesNotIncreaseWarningLevel(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	agent.setSculkShriek(100, 0, 100, 0) // far outside sculkShriekDetectRadiusBlocks
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[126]; got != 0 {
+		t.Fatalf("sculkWarningLevelNorm = %v, want 0 (shriek out of range)", got)
+	}
+}
+
+func TestStepSculkShriekSuppressedByNearbyWarden(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	// A Warden within sculkWarnWardenRangeBlocks, regardless of this
+	// episode's own Config.AvoidTargetMobType - the existence-only check
+	// docs/plans/29-ancient-city-readiness.md's gap 1 requires.
+	agent.avoidTargetType = "warden"
+	agent.avoidTypeID = 99
+	agent.avoidEntityID = 1
+	agent.avoidRawVisible = true
+	agent.avoidX, agent.avoidY, agent.avoidZ = 5, 0, 5
+	agent.setSculkShriek(5, 0, 5, 0)
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[126]; got != 0 {
+		t.Fatalf("sculkWarningLevelNorm = %v, want 0 (suppressed by nearby Warden)", got)
+	}
+}
+
+func TestStepSculkWarningSoundSetsAuthoritativeLevel(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	agent.setSculkWarningSound(3, 0)
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got, want := result.Observation.Values[126], float32(0.75); got != want {
+		t.Fatalf("sculkWarningLevelNorm = %v, want %v (direct reading, level 3 of 4)", got, want)
+	}
+}
+
+func TestStepSculkWarningLevelResetsToZeroEachEpisode(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	agent.setSculkWarningSound(4, 0)
+	if _, err := env.Step(context.Background(), rlenv.ActionWait); err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+
+	// A fresh Reset must zero the mirror again, even though the
+	// agent-level reading (a real connection-wide cache) is still set -
+	// the per-episode state, not the agent's own cache, is what resets.
+	obs, err := env.Reset(context.Background())
+	if err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if got := obs.Values[126]; got != 0 {
+		t.Fatalf("sculkWarningLevelNorm = %v, want 0 right after a fresh Reset", got)
 	}
 }
 

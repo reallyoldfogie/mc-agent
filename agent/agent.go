@@ -449,6 +449,28 @@ type agent struct {
 	lastHeardWardenSoundMu sync.Mutex
 	lastHeardWardenSound   heardWardenSound
 
+	// lastSculkShriekMu/lastSculkShriek/lastSculkShriekSeq hold the
+	// position, time, and monotonic sequence number of the most recent
+	// recognized sculk-shriek world event (agent/sculk.go's
+	// onWorldEvent, ClientboundWorldEvent eventID 3007) -
+	// docs/plans/29-ancient-city-readiness.md (local to mc-rsi-trainer
+	// and untracked) gap 1's warning-level mirror input. See
+	// GetLastSculkShriek.
+	lastSculkShriekMu  sync.Mutex
+	lastSculkShriek    sculkShriekSighting
+	lastSculkShriekSeq uint64
+
+	// lastSculkWarningSoundMu/lastSculkWarningSound/
+	// lastSculkWarningSoundSeq hold the level, time, and monotonic
+	// sequence number of the most recent recognized Warden
+	// nearby-warning sound (entity.warden.nearby_close/_closer/
+	// _closest/listening_angry, agent/sculk.go's onSoundPacket case) -
+	// same plan's gap 1, a direct authoritative read of the bot's own
+	// warning level. See GetLastSculkWarningSound.
+	lastSculkWarningSoundMu  sync.Mutex
+	lastSculkWarningSound    sculkWarningSoundHeard
+	lastSculkWarningSoundSeq uint64
+
 	// critical error handling
 	criticalErrorMu sync.Mutex
 	criticalError   error
