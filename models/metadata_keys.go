@@ -148,6 +148,54 @@ const (
 	// pair, the same sampling FireworkShooterEntityID's own cross-version
 	// note above used.
 	EntityMetadataKeyWardenAnger EntityMetadataKeyType = 16
+
+	// EntityMetadataKeyCreeperIgnited is CreeperEntity's own IGNITED
+	// tracked boolean field (docs/plans/31-cross-task-mob-reactivity.md
+	// Part 5, local to mc-rsi-trainer and untracked) - true for roughly
+	// the ~1.5s the creeper visibly hisses and swells before detonating
+	// (a real precursor signal, not the damage-first case
+	// 34-sudden-damage-interrupt.md is about).
+	//
+	// Derived the same way as EntityMetadataKeyWardenAnger above
+	// (counting DataTracker/SynchedEntityData registrations up the class
+	// hierarchy in decompiled source, ../mc-data-gen/extractedSrc/) -
+	// checked directly against all three of that entry's own sample
+	// versions for extra confidence, not just the early/late pair:
+	//
+	//   Entity (0-7, 8 fields) -> LivingEntity (8-14, 7 fields) ->
+	//   MobEntity/Mob (15, 1 field: MOB_FLAGS) -> PathAwareEntity/
+	//   PathfinderMob (0 own fields) -> HostileEntity/Monster (0 own
+	//   fields) -> CreeperEntity/Creeper (own fields: FUSE_SPEED(16),
+	//   CHARGED/IS_POWERED(17), IGNITED/IS_IGNITED(18)).
+	//
+	// This is the identical 16-field common-ancestor base
+	// EntityMetadataKeyWardenAnger's own doc comment counts for Warden
+	// (Entity+LivingEntity+Mob = 8+7+1=16, Warden's own ancestor branches
+	// PathAwareEntity/HostileEntity/AbstractCreature/AbstractMonster
+	// contributing 0 own fields either way) - confirmed identical,
+	// field-by-field, in 1.21.1
+	// (net/minecraft/entity/mob/CreeperEntity.java), 1.21.11 (same path,
+	// Mojang-mapped), and 26.1
+	// (net/minecraft/world/entity/monster/Creeper.java, Mojang's own
+	// current naming) - all three agree on both the base count and
+	// Creeper's own three-field declaration order (fuse speed, charged/
+	// powered, ignited), putting IGNITED at 18 across that whole span.
+	//
+	// Not yet independently live-confirmed against a real server's own
+	// `data get entity ... ignited` NBT the way WardenAnger's own entry
+	// was (that entry's own comment: "Live-confirmed 2026-12-09... a
+	// real AI-enabled Warden provoked to anger 149 reports
+	// CLIENT_ANGER_LEVEL=149 at key 16... matching data get entity's own
+	// NBT-reported value exactly") - still provisional in that specific
+	// sense until a live test does the equivalent cross-check for a
+	// creeper's own "ignited" NBT tag against this key's wire value.
+	//
+	// Numerically collides with EntityMetadataKeyHappyGhastStayingStill
+	// (also 18) - callers MUST gate on entity type == "minecraft:creeper"
+	// before reading this, the same way HorseFlags/HappyGhastStayingStill/
+	// FireworkShooterEntityID/WardenAnger/PassiveChild all already do for
+	// their own collisions.
+	EntityMetadataKeyCreeperIgnited EntityMetadataKeyType = 18
 )
 
 // HorseFlagMask is a bit within the AbstractHorseEntity flags byte

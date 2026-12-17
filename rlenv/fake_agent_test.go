@@ -454,6 +454,16 @@ type fakeAgent struct {
 	creeperEntityID              int32
 	creeperVisible               bool
 	creeperDropsGunpowder        bool
+
+	// creeperIgnited/creeperIgnitedKnown simulate CreeperEntity's own
+	// IGNITED metadata flag (docs/plans/31-cross-task-mob-reactivity.md
+	// Part 5, local to mc-rsi-trainer and untracked) for whichever
+	// creeper creeperEntityID names above - reused directly, since the
+	// ambient scan this backs queries the exact same "minecraft:creeper"
+	// FindNearestVisibleEntityOfType path the gunpowder simulation
+	// already serves.
+	creeperIgnited      bool
+	creeperIgnitedKnown bool
 	gunpowderHeldCount           int
 
 	// Spear-charge simulation (docs/plans/RL_ACTION_SPACE_EXPANSION_III.md
@@ -1231,6 +1241,18 @@ func (f *fakeAgent) GetEntityPoseName(entityID int32) (poseName string, known bo
 		return f.wardenPoseName, true
 	}
 	return "", false
+}
+
+// GetCreeperIgnited reports the simulated creeper's ignited flag when
+// entityID matches creeperEntityID — known=false otherwise, matching
+// agent.GetCreeperIgnited's own contract.
+func (f *fakeAgent) GetCreeperIgnited(entityID int32) (ignited bool, known bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.creeperIgnitedKnown && entityID == f.creeperEntityID {
+		return f.creeperIgnited, true
+	}
+	return false, false
 }
 
 // GetLastHeardWardenSound reports the simulated heard-sound "fix" —

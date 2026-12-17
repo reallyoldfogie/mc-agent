@@ -530,6 +530,33 @@ func (a *agent) GetWardenAnger(entityID int32) (anger int32, known bool) {
 	return entity.WardenAnger, entity.HasWardenAnger
 }
 
+// isCreeperEntityType reports whether entityTypeID is minecraft:creeper -
+// the same entityTypeLocalName-based pattern isWardenEntityType uses -
+// gates models.EntityMetadataKeyCreeperIgnited's own key-18 reading so
+// it's never misread against HappyGhastEntity's own STAYING_STILL flag,
+// the other thing registered at that same numeric index (docs/plans/
+// 31-cross-task-mob-reactivity.md Part 5, local to mc-rsi-trainer and
+// untracked).
+func (a *agent) isCreeperEntityType(entityTypeID int32) bool {
+	localName, ok := a.entityTypeLocalName(entityTypeID)
+	return ok && localName == "creeper"
+}
+
+// GetCreeperIgnited reports a tracked creeper's last-known IGNITED flag
+// (metadata key 18) - see models.EntityMetadataKeyCreeperIgnited's own
+// doc comment for its derivation. Mirrors GetWardenAnger's own shape
+// exactly.
+func (a *agent) GetCreeperIgnited(entityID int32) (ignited bool, known bool) {
+	a.entitiesMu.RLock()
+	defer a.entitiesMu.RUnlock()
+
+	entity, exists := a.entities[entityID]
+	if !exists {
+		return false, false
+	}
+	return entity.CreeperIgnited, entity.HasCreeperIgnited
+}
+
 // GetEntityPoseName reports a tracked entity's last-seen EntityPose name
 // (e.g. "roaring" for a Warden's attack telegraph - docs/plans/
 // 27-stealth-avoidance-task-kind.md Phase B2, local to mc-rsi-trainer and

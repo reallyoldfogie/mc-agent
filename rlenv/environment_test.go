@@ -87,13 +87,15 @@ func TestObservationSizeAndActionSpace(t *testing.T) {
 	// plan's gap 1; 125 is avoidMuffled, and 126 is
 	// sculkWarningLevelNorm, both added by docs/plans/
 	// 29-ancient-city-readiness.md (local/untracked) gaps 2 and 1
-	// respectively — see observation.go's own doc comment on
+	// respectively; 127-128 are creeperIgnited/creeperIgnitedKnown,
+	// added by docs/plans/31-cross-task-mob-reactivity.md (local/
+	// untracked) Part 5 — see observation.go's own doc comment on
 	// observationSize for the full layout. This exact value is also what
 	// makes cmd/rl-train's EnvironmentID
 	// ("mc-agent-rlenv:actions=%d:obs=%d") automatically reject an old
 	// checkpoint trained against a shorter observation.
-	if got := env.ObservationSize(); got != 127 {
-		t.Fatalf("ObservationSize() = %d, want 127", got)
+	if got := env.ObservationSize(); got != 129 {
+		t.Fatalf("ObservationSize() = %d, want 129", got)
 	}
 	if got := env.ActionSpace(); got != rlenv.NumActions {
 		t.Fatalf("ActionSpace() = %d, want %d", got, rlenv.NumActions)
@@ -4947,6 +4949,84 @@ func TestStepSculkWarningLevelResetsToZeroEachEpisode(t *testing.T) {
 	}
 	if got := obs.Values[126]; got != 0 {
 		t.Fatalf("sculkWarningLevelNorm = %v, want 0 right after a fresh Reset", got)
+	}
+}
+
+// docs/plans/31-cross-task-mob-reactivity.md (local to mc-rsi-trainer and
+// untracked) Part 5: creeperIgnited/creeperIgnitedKnown (observation
+// indices 127/128) reflect the nearest visible creeper's own IGNITED
+// metadata flag - deliberately ungated on any Config field, like
+// avoidMuffled/sculkWarningLevelNorm above, so all three tests below
+// leave every task Config entirely unconfigured (in particular,
+// Config.CreeperGunpowderActive stays unset, confirming this is a
+// genuinely separate, ambient read of the same kind of entity the
+// gunpowder task's own creeperX/Y/Z/creeperVisible fields already use
+// for a different, task-gated purpose).
+
+func TestStepCreeperIgnitedSetWhenVisibleCreeperIsIgnited(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.creeperVisible = true
+	agent.creeperEntityID = 42
+	agent.creeperX, agent.creeperY, agent.creeperZ = 5, 0, 0
+	agent.creeperIgnited = true
+	agent.creeperIgnitedKnown = true
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[127]; got != 1 {
+		t.Fatalf("creeperIgnited = %v, want 1 (visible creeper is ignited)", got)
+	}
+	if got := result.Observation.Values[128]; got != 1 {
+		t.Fatalf("creeperIgnitedKnown = %v, want 1 (IGNITED metadata has been observed)", got)
+	}
+}
+
+func TestStepCreeperIgnitedNotSetWhenVisibleCreeperNotIgnited(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	agent.creeperVisible = true
+	agent.creeperEntityID = 42
+	agent.creeperX, agent.creeperY, agent.creeperZ = 5, 0, 0
+	agent.creeperIgnited = false
+	agent.creeperIgnitedKnown = true
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[127]; got != 0 {
+		t.Fatalf("creeperIgnited = %v, want 0 (visible creeper confirmed not ignited)", got)
+	}
+	if got := result.Observation.Values[128]; got != 1 {
+		t.Fatalf("creeperIgnitedKnown = %v, want 1 (IGNITED metadata has been observed, just false)", got)
+	}
+}
+
+func TestStepCreeperIgnitedUnknownWhenNoCreeperVisible(t *testing.T) {
+	agent := newFakeAgent(0, 0, 0)
+	env := newTestEnvironment(t, agent, testConfig())
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	result, err := env.Step(context.Background(), rlenv.ActionWait)
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if got := result.Observation.Values[127]; got != 0 {
+		t.Fatalf("creeperIgnited = %v, want 0 (no creeper visible)", got)
+	}
+	if got := result.Observation.Values[128]; got != 0 {
+		t.Fatalf("creeperIgnitedKnown = %v, want 0 (no creeper visible, nothing to know)", got)
 	}
 }
 

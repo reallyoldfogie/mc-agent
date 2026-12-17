@@ -114,6 +114,18 @@ type trackedEntity struct {
 	WardenAnger    int32
 	HasWardenAnger bool
 
+	// CreeperIgnited mirrors CreeperEntity's own IGNITED tracked boolean
+	// (metadata key 18, see models.EntityMetadataKeyCreeperIgnited for
+	// its derivation and cross-version confirmation) - true for roughly
+	// the ~1.5s a creeper visibly hisses and swells before detonating.
+	// Only meaningful when gated on entity type ==
+	// "minecraft:creeper" (numerically collides with
+	// HappyGhastStayingStill's own key 18, same pattern as WardenAnger/
+	// IsBaby's shared key 16). HasCreeperIgnited stays false until the
+	// server's first update for this field arrives.
+	CreeperIgnited    bool
+	HasCreeperIgnited bool
+
 	// FireworkShooterEntityID mirrors FireworkRocketEntity's SHOOTER_ENTITY_ID
 	// tracked field (metadata key 9, see
 	// models.EntityMetadataKeyFireworkShooterEntityID) — only populated for

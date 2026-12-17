@@ -1649,21 +1649,36 @@ func (a *agent) onSetEntityMetadata(p pk.Packet) error {
 					}
 				}
 			case int(models.EntityMetadataKeyHappyGhastStayingStill):
-				// Key 18 is only HappyGhastEntity's STAYING_STILL flag on
-				// that entity type; other entity types register a different
-				// (or no) field at this index, so it has to be gated the
-				// same way HORSE_FLAGS is.
-				if !a.IsMountedEntityHappyGhast(e.EntityType) {
-					continue
-				}
-				// HandlerBoolean entries decode to *pk.Boolean, not a bare
-				// bool - the direct .(bool) form here never matched (see
-				// docs/bugs/metadata-key-type-assertions-never-match.md,
-				// mc-rsi-trainer, untracked).
-				if stillVal, ok := entry.Value.(*pk.Boolean); ok && stillVal != nil {
-					e.HappyGhastStayingStill = bool(*stillVal)
-					e.HasHappyGhastStayingStill = true
-					a.logf("[onSetEntityMetadata] Entity %d happy ghast staying_still=%v", entityID, e.HappyGhastStayingStill)
+				// Key 18 means different things on different entity-type
+				// branches (same numeric-collision pattern as key 16's
+				// own IsBaby/WardenAnger case above): HappyGhastEntity's
+				// own STAYING_STILL flag, or CreeperEntity's own IGNITED
+				// boolean (models.EntityMetadataKeyCreeperIgnited, same
+				// constant value 18 - a different hierarchy branch
+				// entirely; see that constant's own doc comment,
+				// docs/plans/31-cross-task-mob-reactivity.md Part 5,
+				// local to mc-rsi-trainer and untracked). Neither branch
+				// matching means this entity type registers something
+				// else (or nothing derived yet) at this index - left
+				// unread, same as every other gated case here.
+				switch {
+				case a.IsMountedEntityHappyGhast(e.EntityType):
+					// HandlerBoolean entries decode to *pk.Boolean, not a
+					// bare bool - the direct .(bool) form here never
+					// matched (see
+					// docs/bugs/metadata-key-type-assertions-never-match.md,
+					// mc-rsi-trainer, untracked).
+					if stillVal, ok := entry.Value.(*pk.Boolean); ok && stillVal != nil {
+						e.HappyGhastStayingStill = bool(*stillVal)
+						e.HasHappyGhastStayingStill = true
+						a.logf("[onSetEntityMetadata] Entity %d happy ghast staying_still=%v", entityID, e.HappyGhastStayingStill)
+					}
+				case a.isCreeperEntityType(e.EntityType):
+					if ignitedVal, ok := entry.Value.(*pk.Boolean); ok && ignitedVal != nil {
+						e.CreeperIgnited = bool(*ignitedVal)
+						e.HasCreeperIgnited = true
+						a.logf("[onSetEntityMetadata] Entity %d creeper ignited=%v", entityID, e.CreeperIgnited)
+					}
 				}
 			case int(models.EntityMetadataKeyHorseFlags):
 				// Key 17 is only the horse flags byte on AbstractHorseEntity

@@ -106,6 +106,17 @@ type LiveAgent interface {
 	// avoidWardenRoaring observation feature.
 	GetEntityPoseName(entityID int32) (poseName string, known bool)
 
+	// GetCreeperIgnited reports a tracked creeper's last-known IGNITED
+	// flag (true for roughly the ~1.5s it visibly hisses and swells
+	// before detonating) - see agent.GetCreeperIgnited's own doc
+	// comment. known is false until the server's first
+	// SetEntityMetadata for this field arrives. Used by Environment's
+	// ambient creeperIgnited observation read (docs/plans/
+	// 31-cross-task-mob-reactivity.md Part 5, local to mc-rsi-trainer
+	// and untracked) - deliberately not gated on any task Kind, the
+	// same way GetLastHeardWardenSound below isn't.
+	GetCreeperIgnited(entityID int32) (ignited bool, known bool)
+
 	// GetLastHeardWardenSound reports the position and age (seconds
 	// since heard) of the most recently recognized Warden roar/
 	// sonic-boom/attack-impact sound - see agent.GetLastHeardWardenSound's
