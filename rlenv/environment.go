@@ -802,6 +802,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 		e.cfg.CombatRadius = override.CombatRadius
 		e.cfg.CombatIncludePlayers = override.CombatIncludePlayers
 		e.cfg.CombatIncludeNeutral = override.CombatIncludeNeutral
+		e.cfg.CombatSecondary = override.CombatSecondary
 		e.cfg.TrialSpawnerSearchRadius = override.TrialSpawnerSearchRadius
 		e.cfg.SeedTrialOmenSeconds = override.SeedTrialOmenSeconds
 		e.cfg.AvoidTargetMobType = override.AvoidTargetMobType
@@ -3979,7 +3980,16 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		// trial_spawner_state still "active", not "cooldown"
 		// (docs/plans/28-trial-chamber-readiness.md's own "Open
 		// questions" section, local to mc-rsi-trainer).
-		if e.cfg.TrialSpawnerSearchRadius <= 0 {
+		//
+		// Config.CombatSecondary generalizes this exact suppression for
+		// any future Kind pairing that layers combat as a secondary
+		// capability over some other primary task (docs/plans/
+		// 31-cross-task-mob-reactivity.md Part 2, local to mc-rsi-trainer)
+		// - ORed with the original TrialSpawnerSearchRadius check rather
+		// than replacing it, so trial_spawner_clear keeps working exactly
+		// as it does today without also having to start setting the new
+		// field.
+		if e.cfg.TrialSpawnerSearchRadius <= 0 && !e.cfg.CombatSecondary {
 			done = true
 			doneReason = "combat"
 		}

@@ -438,6 +438,24 @@ type Config struct {
 	// episode that already configures Config.CombatTargetMobType.
 	CombatIncludeNeutral bool
 
+	// CombatSecondary, if true, suppresses ActionCombat's own
+	// one-kill-ends-the-episode behavior the same way
+	// TrialSpawnerSearchRadius > 0 already does (see that field's own
+	// doc comment for the live-confirmed bug it fixed) - generalized
+	// here, docs/plans/31-cross-task-mob-reactivity.md (local to
+	// mc-rsi-trainer, untracked) Part 2's resolved design, so a future
+	// Kind pairing that wants "combat as a secondary, layered-over-
+	// another-task capability" doesn't need its own one-off exclusion
+	// added to Environment.Step's combat-kill block the way
+	// TrialSpawnerSearchRadius's own check originally was. Deliberately
+	// additive, not a replacement: trial_spawner_clear[_ominous] keeps
+	// relying on TrialSpawnerSearchRadius > 0 for this exact purpose
+	// unchanged (Step's own check ORs the two together) rather than
+	// requiring every existing caller to also start setting this field -
+	// see Step's own comment at the combat-kill block for why. Default
+	// false: a plain combat task's own one-kill contract is unaffected.
+	CombatSecondary bool
+
 	// TrialSpawnerSearchRadius, if > 0, tracks the nearest visible
 	// minecraft:trial_spawner block's own trial_spawner_state blockstate
 	// property (FindVisibleBlock, see refreshTrialSpawnerTarget) for the
@@ -1086,6 +1104,8 @@ type TaskOverride struct {
 	CombatIncludePlayers bool
 	// CombatIncludeNeutral is Config.CombatIncludeNeutral for this episode.
 	CombatIncludeNeutral bool
+	// CombatSecondary is Config.CombatSecondary for this episode.
+	CombatSecondary bool
 
 	// TrialSpawnerSearchRadius is Config.TrialSpawnerSearchRadius for
 	// this episode.
