@@ -1188,7 +1188,21 @@ type TaskOverride struct {
 func DefaultConfig() Config {
 	return Config{
 		ArrivalThreshold: 1.5,
-		StepTimeout:      10 * time.Second,
+		// Raised 10s->15s, 2026-12-17: craftConfirmTimeout/mineConfirmTimeout/
+		// placeVerifyWait/seedSyncTimeout (agent/craft.go, agent/actions.go,
+		// agent/place_block.go, agent/rl_seed.go) are all 10s - a bare 10s
+		// StepTimeout here left zero margin above them, the exact shape of a
+		// real, already-fixed incident: mc-rsi-trainer's own
+		// docs/plans/13-training-levers-and-diagnostics.md documents a
+		// 2026-10-02/10-03 case where StepTimeout sitting equal to these inner
+		// confirm waits let a legitimately-slow-but-working craft/mine/place
+		// lose the race and get miscounted as a wedged-bot timeout, causing
+		// real spurious truncations - fixed there only by raising that run's
+		// own config override, never backported to this bare default, so any
+		// other caller relying on it unmodified was carrying the same latent
+		// risk. 15s restores a 5s margin, matching the smallest margin that
+		// incident's own fix established.
+		StepTimeout: 15 * time.Second,
 		// Matches actions/commands.go's own mineSearchRadius default for
 		// the "mine <blockName>" chat command — kept as a separate literal
 		// here since that constant is unexported.

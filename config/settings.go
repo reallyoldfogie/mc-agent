@@ -273,8 +273,10 @@ func Default() Settings {
 		FollowCam:  FollowCamSettings{Distance: 8.0},
 		Train:      crlconfig.Default(),
 		Env: EnvSettings{
-			ArrivalThreshold:   1.5,
-			StepTimeoutSeconds: 10,
+			ArrivalThreshold: 1.5,
+			// Mirrors rlenv.DefaultConfig's own StepTimeout - see that field's
+			// doc comment for why 10s was raised to 15s on 2026-12-17.
+			StepTimeoutSeconds: 15,
 			MineSearchRadius:   32,
 		},
 	}
