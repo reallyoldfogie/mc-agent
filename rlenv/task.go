@@ -516,6 +516,26 @@ type Config struct {
 	// looked up per mob type from avoidProfiles (avoid_profiles.go), not
 	// configured here - an intrinsic property of the mob type, not
 	// something a curriculum run should have to specify per episode.
+	//
+	// Unlike CombatTargetMobType/CombatSecondary above, there is
+	// deliberately no "secondary, don't end the episode" suppression for
+	// this field's own avoid_failure/avoid_success done-reasons -
+	// docs/plans/31-cross-task-mob-reactivity.md (local to
+	// mc-rsi-trainer, untracked) Part 3's resolved design: if this field
+	// is ever set alongside another Kind's own fields (a "mixed"
+	// episode), a hit from the tracked mob should still end the whole
+	// episode regardless of that other task's own progress, the same as
+	// it does for a plain avoid episode today. Reasoning: avoidProfiles'
+	// FailureOnThreatState mechanism (29's gap 3) already treats a
+	// Flee-classified mob's hit as near-lethal/one-shot-equivalent for
+	// the mobs that matter most here (the Warden) - letting it end the
+	// episode is the correct behavior, not a bug to route around the way
+	// CombatSecondary had to for combat (where surviving a kill is
+	// supposed to let a multi-wave encounter continue). Revisit only if
+	// live testing shows mixed episodes getting cut short by trivial,
+	// non-lethal Flee-classified encounters often enough to matter -
+	// same "no code until a live run demonstrates it" posture 29's gap 5
+	// already established.
 	AvoidTargetMobType string
 
 	// AvoidRadius bounds FindNearestVisibleEntityOfType's search when
