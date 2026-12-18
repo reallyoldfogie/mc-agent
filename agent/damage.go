@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"strings"
 	"sync"
 	"time"
 )
@@ -80,8 +81,16 @@ var hostileDamageTypes = map[string]bool{
 }
 
 // damageTypeIsHostile classifies a minecraft:damage_type registry name per
-// hostileDamageTypes above.
+// hostileDamageTypes above. The registry's own entries come back fully
+// namespaced ("minecraft:mob_attack", mirroring minecraft:entity_type's
+// own "minecraft:player" shape, confirmed live - a first-pass version of
+// this function compared against hostileDamageTypes' bare keys directly
+// and always came back non-hostile against a real server) - normalized
+// the same way rlenv.ClassifyMobReaction already normalizes a mob type
+// name, so hostileDamageTypes' own keys can stay bare.
 func damageTypeIsHostile(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	name = strings.TrimPrefix(name, "minecraft:")
 	return hostileDamageTypes[name]
 }
 
