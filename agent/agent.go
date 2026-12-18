@@ -449,6 +449,19 @@ type agent struct {
 	lastHeardWardenSoundMu sync.Mutex
 	lastHeardWardenSound   heardWardenSound
 
+	// lastDamageEventMu/lastDamageEvent hold the position/classification
+	// of the most recent ClientboundDamageEvent this bot itself took
+	// (agent/damage.go's recordDamageEvent, called from onDamageEvent) -
+	// docs/plans/34-sudden-damage-interrupt.md, mc-rsi-trainer, local/
+	// untracked. See GetLastDamageEvent.
+	lastDamageEventMu sync.Mutex
+	lastDamageEvent   lastDamageEvent
+
+	// damageSignal is the "damage bell" rlenv.Environment.awaitStep races
+	// its dispatch wait against - see DamageSignal's own doc comment
+	// (agent/damage.go).
+	damageSignal damageSignalState
+
 	// lastSculkShriekMu/lastSculkShriek/lastSculkShriekSeq hold the
 	// position, time, and monotonic sequence number of the most recent
 	// recognized sculk-shriek world event (agent/sculk.go's

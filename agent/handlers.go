@@ -983,6 +983,19 @@ func (a *agent) onDamageEvent(p pk.Packet) error {
 		hasAttackerPos = true
 	}
 
+	// Record this event for rlenv's sudden-damage signal/interrupt
+	// (docs/plans/34-sudden-damage-interrupt.md, mc-rsi-trainer, local/
+	// untracked) - reuses the exact attackerX/attackerZ/hasAttackerPos
+	// this function already resolved above for knockback, rather than a
+	// second lookup. fireDamageSignal fires for ANY damage (not gated on
+	// hasAttackerPos/hostile) - drowning/fire/freezing need the same
+	// immediate wake as a mob hit; the hostile classification below only
+	// affects the ambient observation signal, not the wake itself.
+	name, nameResolved := a.damageTypeName(sourceTypeID)
+	hostile := !nameResolved || damageTypeIsHostile(name)
+	a.recordDamageEvent(attackerX, 0, attackerZ, hasAttackerPos, hostile)
+	a.fireDamageSignal()
+
 	if !hasAttackerPos {
 		a.logf("[onDamageEvent] No attacker position available for knockback calculation")
 		return nil
