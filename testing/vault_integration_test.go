@@ -218,3 +218,66 @@ func (s *VaultFlatSuite) TestUseVaultWithoutKeyHeldIsIllegalLive() {
 	require.False(t, rlEnv.ActionMask()[rlenv.ActionUseVault],
 		"ActionUseVault should be illegal without a held trial key, checked against the bot's real inventory")
 }
+
+// TestGoToTargetBlindSearchWalksToARealVaultOutOfInitialLOSLive confirms,
+// against a real server, that ActionGoToTarget's generalized blind-search
+// dispatch (docs/plans/32-cross-task-exploration-and-search.md, mc-rsi-
+// trainer, local/untracked) actually walks an unlock_vault bot to a real
+// vault block it couldn't see yet at Reset - not just that the fake-agent
+// unit tests in rlenv/blind_search_test.go compile against a scripted
+// position. Mirrors testing/mine_buried_unknown_direction_test.go's own
+// "drive purely off the environment's own signal" shape, but dispatches
+// ActionGoToTarget directly rather than hand-rolling a MoveTo off
+// unknownDx/Dy/Dz - that hand-off into ActionGoToTarget itself is this
+// generalization's whole point.
+func (s *VaultFlatSuite) TestGoToTargetBlindSearchWalksToARealVaultOutOfInitialLOSLive() {
+	t := s.T()
+
+	bot, err := s.SpawnWorkingAreaAgentNoCam("VaultBlindSearchBot", "vault_blind_search")
+	require.NoError(t, err, "spawn bot")
+
+	// Placed 20 blocks due -Z of spawn, on the X axis itself (dx=0) -
+	// found live: FindVisibleBlock (agent/actions.go) scans a Chebyshev-
+	// distance cube (max(|dx|,|dy|,|dz|) <= maxDistance via shellOffsets),
+	// not a Euclidean sphere, so an earlier diagonal placement at
+	// Euclidean distance ~20 (14 blocks out on both axes) was still only
+	// Chebyshev-distance 14 from spawn - inside the 16-block
+	// UnlockVaultSearchRadius below, and so visible immediately, the
+	// opposite of what this test needs. A single-axis offset of 20 is
+	// unambiguously Chebyshev-distance 20 (>16, so NOT visible at Reset).
+	// quadrantDirection(0) - rlenv/environment.go, the (-1,-1) quadrant
+	// observationUnknownDirection's own nearest-quadrant tie-break picks
+	// first when all 4 quadrants are exactly equidistant, as they are
+	// right at Reset - has a -Z component, so this placement still sits
+	// within that quadrant's own corner (8 blocks out each axis - half of
+	// 16): Chebyshev-distance max(8, 12) = 12 from (-8,-8), comfortably
+	// back inside the radius once the bot has walked there.
+	vx, vy, vz := int(bot.Origin.X), int(bot.Origin.Y), int(bot.Origin.Z)-20
+	placeVaultIntegrationTestBlock(s, vx, vy, vz)
+
+	liveAgent, ok := bot.Agent.(rlenv.LiveAgent)
+	require.True(t, ok, "spawned test agent must satisfy rlenv.LiveAgent")
+
+	rlEnv, err := rlenv.New(liveAgent, actions.NewRegistry(), vaultIntegrationTestConfig(16))
+	require.NoError(t, err, "construct rlenv.Environment")
+
+	obs, err := rlEnv.Reset(s.Ctx)
+	require.NoError(t, err, "Reset")
+	require.Equal(t, float32(0), obs.Values[117], "vaultVisible should be 0 right after Reset - the vault was placed outside the search radius")
+	require.Equal(t, float32(1), obs.Values[24], "unknownValid should be 1 right after Reset - nothing explored yet, vault unseen")
+	require.True(t, rlEnv.ActionMask()[rlenv.ActionGoToTarget], "ActionGoToTarget should be legal for a blind-searching unlock_vault episode, even with GoToTargetDisabled set")
+
+	const maxDispatches = 15
+	found := false
+	for i := 0; i < maxDispatches && !found; i++ {
+		result, stepErr := rlEnv.Step(s.Ctx, rlenv.ActionGoToTarget)
+		require.NoError(t, stepErr, "Step ActionGoToTarget")
+		obs = result.Observation
+		require.False(t, result.Done, "arriving at a blind-search exploration point should never end an unlock_vault episode on its own")
+		t.Logf("dispatch %d: vaultVisible=%v unknownValid=%v", i, obs.Values[117], obs.Values[24])
+		found = obs.Values[117] == 1
+	}
+
+	require.True(t, found, "ActionGoToTarget's generalized blind-search dispatch should have walked the bot close enough to resolve the real vault within %d dispatches", maxDispatches)
+	t.Log("✓ ActionGoToTarget alone, with no other knowledge of the vault's location, led the bot to a real vault out of initial LOS")
+}
