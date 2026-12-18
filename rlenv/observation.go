@@ -71,24 +71,31 @@ import (
 //	          0 if not applicable (see unknownValid below).
 //	index 22: unknownDy — same, Y.
 //	index 23: unknownDz — same, Z.
-//	index 24: unknownValid — 1.0 if mine-target memory is enabled this
-//	          episode (Config.MineTargetBuried or ChainStage==ChainMine),
-//	          the real target hasn't been seen yet (mineVisible/index 12's
-//	          persistent cousin, mineEverSeen, is still false — once it's
-//	          true, mineDx/Dy/Dz is a strictly better signal and this goes
-//	          back to 0), and at least one quadrant is still unexplored;
-//	          0.0 otherwise. Gates unknownDx/Dy/Dz the same way mineVisible
-//	          gates mineDx/Dy/Dz: "nothing left to explore, or not this
-//	          episode's problem" must not be misread as "the unexplored
-//	          region is exactly here" (all-zero is also each field's own
-//	          zero value). Exists because mine_buried/chain_mine give the
-//	          policy literally nothing — no observation signal and (see
-//	          reward.go) no reward gradient either — until the buried
-//	          target is glimpsed purely by chance; see
-//	          docs/plans/14-buried-block-mining-and-memory-map.md's option
-//	          2 in mc-rsi-trainer, and exploredOctants' own doc comment for
-//	          why this is a coarse, downward-biased 4-quadrant signal
-//	          rather than a true per-cell visibility grid.
+//	index 24: unknownValid — 1.0 if blind search is active this episode
+//	          (Environment.blindSearchActive(): Config.MineTargetBuried,
+//	          ChainStage==ChainMine, UnlockVaultSearchRadius>0, or
+//	          TrialSpawnerSearchRadius>0 - generalized off its original
+//	          mine_buried/chain_mine-only gate, docs/plans/32-cross-task-
+//	          exploration-and-search.md, mc-rsi-trainer, local/untracked),
+//	          the real target hasn't been found yet
+//	          (blindSearchTargetFound(): mineVisible/index 12's persistent
+//	          cousin mineEverSeen, or vaultVisible/trialSpawnerVisible, is
+//	          still false — once true, a sharper task-specific signal is
+//	          available and this goes back to 0), and at least one
+//	          quadrant is still unexplored; 0.0 otherwise. Gates
+//	          unknownDx/Dy/Dz the same way mineVisible gates mineDx/Dy/Dz:
+//	          "nothing left to explore, or not this episode's problem"
+//	          must not be misread as "the unexplored region is exactly
+//	          here" (all-zero is also each field's own zero value). Exists
+//	          because mine_buried/chain_mine (and now unlock_vault/
+//	          trial_spawner_clear[_ominous]) give the policy literally
+//	          nothing — no observation signal and (see reward.go) no
+//	          reward gradient either — until the target is glimpsed purely
+//	          by chance; see docs/plans/14-buried-block-mining-and-memory-
+//	          map.md's option 2 in mc-rsi-trainer, and exploredOctants' own
+//	          doc comment for why this is a coarse, downward-biased
+//	          4-quadrant signal rather than a true per-cell visibility
+//	          grid.
 //
 //	index 25: isNight — 1.0 if the world's current time of day falls
 //	          within vanilla's own sleep-allowed window

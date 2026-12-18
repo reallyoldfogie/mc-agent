@@ -2044,6 +2044,102 @@ func (e *Environment) mineTargetMemoryEnabled() bool {
 	return e.cfg.MineTargetBuried || e.cfg.ChainStage == ChainMine
 }
 
+// blindSearchActive generalizes mineTargetMemoryEnabled() to every Kind
+// that has to locate something not currently visible with no mine-specific
+// digging involved: unlock_vault (Config.UnlockVaultSearchRadius > 0) and
+// trial_spawner_clear[_ominous] (Config.TrialSpawnerSearchRadius > 0), on
+// top of the existing mine_buried/chain_mine case - docs/plans/
+// 32-cross-task-exploration-and-search.md (mc-rsi-trainer, local/
+// untracked). Gates only the "is there a signal to show at all" machinery
+// (markExploredQuadrant, observationUnknownDirection, buriedExploreRadius/
+// Depth, blindSearchRadius) - safe there because, for mine_buried/
+// chain_mine, this has exactly the same truth value mineTargetMemoryEnabled()
+// already did on its own (chain_mine's ChainStage is fixed for the whole
+// episode, so this reads true from step 1, same as before - see
+// buriedTargetActive()'s own doc comment on that distinction).
+//
+// Deliberately NOT used for anything that decides which CONCRETE branch
+// to dispatch/pay through (goToTargetActive, currentGoToTarget,
+// dispatchGoToTarget's gate, the Step reward's arrived-suppression check,
+// goToTargetKind) - those need nonMineBlindSearchActive() below instead.
+// Found live writing this generalization's own regression test
+// (TestChainMineEpisodeRunsTheWholeChain): chain_mine's gather/table/
+// place/use phases have mineTargetMemoryEnabled() (and so
+// blindSearchActive()) true from step 1, well before buriedTargetActive()
+// ever turns on (craftedGoal) - using the broad gate for the dispatch
+// branch hijacked gather's own plain TargetOffset dispatch into the
+// quadrant-point branch instead, since blindSearchActive() alone doesn't
+// distinguish "chain_mine, still gathering" from "chain_mine, now
+// buried-searching" the way buriedTargetActive() already correctly does.
+func (e *Environment) blindSearchActive() bool {
+	return e.mineTargetMemoryEnabled() || e.cfg.UnlockVaultSearchRadius > 0 || e.cfg.TrialSpawnerSearchRadius > 0
+}
+
+// nonMineBlindSearchActive is blindSearchActive() minus the mine_buried/
+// chain_mine case - true only for unlock_vault/trial_spawner_clear[_ominous]
+// (Config.UnlockVaultSearchRadius > 0 || Config.TrialSpawnerSearchRadius >
+// 0), which (unlike chain_mine) have no multi-phase lifecycle of their
+// own: they're blind-searching from episode start, always, with nothing
+// equivalent to buriedTargetActive()'s own craftedGoal-gated delay. The
+// precise counterpart to buriedTargetActive() for the dispatch-branch
+// decisions above - see blindSearchActive()'s own doc comment for why
+// that broader gate is wrong for this purpose.
+func (e *Environment) nonMineBlindSearchActive() bool {
+	return e.cfg.UnlockVaultSearchRadius > 0 || e.cfg.TrialSpawnerSearchRadius > 0
+}
+
+// blindSearchRadius is whichever of MineSearchRadius/UnlockVaultSearchRadius/
+// TrialSpawnerSearchRadius is actually configured for this episode - at
+// most one of the three is ever set for a given Kind in practice, so
+// checking them in this fixed order never actually has to choose between
+// two real values. 0 if blindSearchActive() is false. Replaces
+// buriedExploreRadius()/buriedExploreDepth()'s own direct
+// Config.MineSearchRadius fallback reference, so their quadrant geometry
+// (and markExploredQuadrant/observationUnknownDirection's own gating) work
+// identically for vault/trial_spawner, which have no MineSearchRadius of
+// their own to fall back to.
+func (e *Environment) blindSearchRadius() int {
+	switch {
+	case e.cfg.MineSearchRadius > 0:
+		return e.cfg.MineSearchRadius
+	case e.cfg.UnlockVaultSearchRadius > 0:
+		return e.cfg.UnlockVaultSearchRadius
+	case e.cfg.TrialSpawnerSearchRadius > 0:
+		return e.cfg.TrialSpawnerSearchRadius
+	default:
+		return 0
+	}
+}
+
+// blindSearchTargetFound generalizes mineEverSeen (mine_buried/chain_mine's
+// own sticky "found it at least once" memory) to vaultVisible/
+// trialSpawnerVisible - unlike mineEverSeen, those two are plain
+// instantaneous LOS re-checks (refreshVaultTarget/refreshTrialSpawnerTarget
+// re-resolve every Step from the agent's current position, with no
+// persistent memory), so this can flicker back false if line of sight is
+// lost again. Harmless: observationUnknownDirection just resumes showing
+// the blind quadrant signal alongside vaultDx/Dy/Dz-style fields in that
+// case, a redundant but not incorrect secondary signal.
+func (e *Environment) blindSearchTargetFound() bool {
+	return e.mineEverSeen || e.vaultVisible || e.trialSpawnerVisible
+}
+
+// blindSearchResolvedPosition is the task's own resolved target position
+// once blindSearchTargetFound() is true for a non-mine Kind - vaultX/Y/Z if
+// vaultVisible, trialSpawnerX/Y/Z if trialSpawnerVisible. Mine's own
+// mineKnownX/Y/Z resolution stays in currentGoToTarget()'s separate
+// buriedTargetActive() branch, unchanged; this is only ever consulted from
+// the new blindSearchActive() branch alongside it.
+func (e *Environment) blindSearchResolvedPosition() (x, y, z float64, ok bool) {
+	if e.vaultVisible {
+		return e.vaultX, e.vaultY, e.vaultZ, true
+	}
+	if e.trialSpawnerVisible {
+		return e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, true
+	}
+	return 0, 0, 0, false
+}
+
 // ChainProgress reports whether this episode is a chain episode
 // (Config.ChainStage > 0) and, if so, the name of the furthest chain
 // milestone chainState has reached so far ("none" if it hasn't gotten a log
@@ -2131,8 +2227,19 @@ func (e *Environment) buriedTargetUnresolved() bool {
 // could move, but only ever back toward its already-reached chain
 // ChainTargetOffsets point, never toward wherever the ore search signal
 // pointed.
+//
+// blindSearchActive() generalizes this same fix to unlock_vault/
+// trial_spawner_clear[_ominous] (docs/plans/32-cross-task-exploration-
+// and-search.md, mc-rsi-trainer, local/untracked): both set
+// GoToTargetDisabled unconditionally too (pkg/curriculum/rlenvadapter/
+// adapter.go, mc-rsi-trainer), the exact same frozen-bot shape
+// mine_buried had - confirmed, not hypothetical, since both carry nonzero
+// curriculum weight already. Mirrors buriedTargetActive()'s own
+// unconditional-while-active shape: stays legal both before and after the
+// target's found, since the bot still needs to walk to a now-known
+// position either way.
 func (e *Environment) goToTargetActive() bool {
-	return !e.cfg.GoToTargetDisabled || e.buriedTargetActive()
+	return !e.cfg.GoToTargetDisabled || e.buriedTargetActive() || e.nonMineBlindSearchActive()
 }
 
 // currentGoToTarget returns where ActionGoToTarget currently dispatches to
@@ -2155,13 +2262,44 @@ func (e *Environment) goToTargetActive() bool {
 // never does (a different quadrant becoming nearest, or the target
 // finally resolving) — see Step's own prevGoToTargetX/Y/Z handling for why
 // that needs a re-baseline, not a direct diff.
+//
+// The nonMineBlindSearchActive() branch below is the same mechanism
+// generalized to unlock_vault/trial_spawner_clear[_ominous] (docs/plans/
+// 32-cross-task-exploration-and-search.md, mc-rsi-trainer, local/
+// untracked): checked after buriedTargetActive() so mine_buried/chain_mine
+// keep using their own mineKnownX/Y/Z-based resolution unchanged.
+// nonMineBlindSearchActive(), not the broader blindSearchActive() -
+// chain_mine's gather/table/place/use phases have mineTargetMemoryEnabled()
+// (and so blindSearchActive()) true from step 1, well before
+// buriedTargetActive() itself turns on, and need to keep falling through
+// to the plain targetX/Y/Z branch exactly as before (found live writing
+// this generalization's own regression test - see blindSearchActive()'s
+// own doc comment).
 func (e *Environment) currentGoToTarget() (x, y, z float64) {
-	if !e.buriedTargetActive() {
-		return e.targetX, e.targetY, e.targetZ
+	if e.buriedTargetActive() {
+		if e.mineEverSeen {
+			return e.mineKnownX, e.mineKnownY, e.mineKnownZ
+		}
+		return e.quadrantOrAnchor()
 	}
-	if e.mineEverSeen {
-		return e.mineKnownX, e.mineKnownY, e.mineKnownZ
+	if e.nonMineBlindSearchActive() {
+		if x, y, z, ok := e.blindSearchResolvedPosition(); ok {
+			return x, y, z
+		}
+		return e.quadrantOrAnchor()
 	}
+	return e.targetX, e.targetY, e.targetZ
+}
+
+// quadrantOrAnchor resolves the nearest not-yet-entered quadrant point
+// (observationUnknownDirection's own target, re-resolved to an absolute
+// coordinate here rather than the delta form the observation uses),
+// falling back to the search anchor itself if nothing's unexplored left
+// or the agent doesn't support BuriedTargetAgent (a stable, harmless
+// default: already there, zero shaping either way). Shared by
+// currentGoToTarget()'s buriedTargetActive() and nonMineBlindSearchActive()
+// branches - factored out rather than duplicated a third time.
+func (e *Environment) quadrantOrAnchor() (x, y, z float64) {
 	pos, _, _, ok := e.agent.GetPosition()
 	if !ok {
 		return e.mineSearchAnchorX, e.mineSearchAnchorY, e.mineSearchAnchorZ
@@ -2189,17 +2327,29 @@ func (e *Environment) currentGoToTarget() (x, y, z float64) {
 // more likely to be unreachable by construction than a live sighting (see
 // rejectMineKnownMemory's own doc comment), so collapsing these two into one
 // "known" label would hide exactly the distinction worth checking first.
+// "blind_search_patrol"/"blind_search_known" mirror "buried_patrol"/
+// "buried_known_sighted" for the generalized unlock_vault/
+// trial_spawner_clear[_ominous] branch (docs/plans/32-cross-task-
+// exploration-and-search.md, mc-rsi-trainer, local/untracked) - no
+// "_memory" variant, since vault/trial_spawner have no persistent-memory
+// sighting fallback the way mine does.
 func (e *Environment) goToTargetKind() string {
-	if !e.buriedTargetActive() {
-		return "plain"
-	}
-	if e.mineEverSeen {
-		if e.mineKnownFromMemory {
-			return "buried_known_memory"
+	if e.buriedTargetActive() {
+		if e.mineEverSeen {
+			if e.mineKnownFromMemory {
+				return "buried_known_memory"
+			}
+			return "buried_known_sighted"
 		}
-		return "buried_known_sighted"
+		return "buried_patrol"
 	}
-	return "buried_patrol"
+	if e.nonMineBlindSearchActive() {
+		if e.blindSearchTargetFound() {
+			return "blind_search_known"
+		}
+		return "blind_search_patrol"
+	}
+	return "plain"
 }
 
 // blindExploreStepDistance caps how far a single ActionGoToTarget dispatch
@@ -2247,16 +2397,43 @@ const blindExploreStepDistance = 4.0
 // (rlenv/environment.go, agent.DrainRevealedBlocks) independently covers
 // the residual gap of multiple blocks mined within one still-short hop.
 // An ordinary (non-buried) goto task's single fixed TargetOffset point
-// was never the problem this solves, so this stays scoped to
-// buriedTargetActive() only.
+// was never the problem this solves, so the Y-climb-back override below
+// stays scoped to buriedTargetActive() only - digging-through-overburden
+// dynamics that don't exist for a vault/trial_spawner search. The outer
+// early-return and the generic per-hop distance clamp at the bottom
+// widen to also cover nonMineBlindSearchActive() (unlock_vault/
+// trial_spawner_clear[_ominous] - docs/plans/32-cross-task-exploration-
+// and-search.md, mc-rsi-trainer, local/untracked): re-checking line of
+// sight more often while blindly searching is a reasonable default for
+// any blind search, not just mining - a weaker justification than
+// mining's "digging exposes new things mid-path," but not a harmful one.
+//
+// nonMineBlindSearchActive(), not the broader blindSearchActive() - this
+// gate has to mirror currentGoToTarget()'s own branch choice exactly, or
+// a dispatch that branch resolved as the PLAIN targetX/Y/Z point (true
+// for chain_mine's gather/table/place/use phases, where
+// mineTargetMemoryEnabled() is already true but buriedTargetActive() and
+// nonMineBlindSearchActive() both correctly aren't yet) would get clamped
+// here anyway - found live writing this generalization's own regression
+// test, the same root cause as blindSearchActive()'s own doc comment
+// describes for currentGoToTarget().
 func (e *Environment) dispatchGoToTarget() (x, y, z float64) {
 	x, y, z = e.currentGoToTarget()
-	if !e.buriedTargetActive() {
+	if !e.buriedTargetActive() && !e.nonMineBlindSearchActive() {
 		return x, y, z
 	}
 	pos, _, _, ok := e.agent.GetPosition()
 	if !ok {
 		return x, y, z
+	}
+	if !e.buriedTargetActive() {
+		dx, dy, dz := x-pos.X, y-pos.Y, z-pos.Z
+		dist := math.Sqrt(dx*dx + dy*dy + dz*dz)
+		if dist <= blindExploreStepDistance || dist == 0 {
+			return x, y, z
+		}
+		scale := blindExploreStepDistance / dist
+		return pos.X + dx*scale, pos.Y + dy*scale, pos.Z + dz*scale
 	}
 	// While still blind-exploring, currentGoToTarget's own Y is a fixed
 	// depth set once from the episode's anchor (mineSearchAnchorY -
@@ -2556,28 +2733,36 @@ func (e *Environment) refreshMineBuriedExistence(ctx context.Context) error {
 //
 
 // buriedExploreDepth is the vertical offset (blocks below the mine-search
-// anchor) used for buried-search exploration waypoints. Config.
+// anchor) used for blind-search exploration waypoints. Config.
 // MineBuriedExploreDepth, when > 0, is the operator/curriculum-chosen
-// ore-band depth; <= 0 preserves the legacy MineSearchRadius/2 formula
-// so existing configs do not silently change mid-flight.
+// ore-band depth; <= 0 preserves the legacy blindSearchRadius()/2 formula
+// so existing configs do not silently change mid-flight. For a non-mine
+// blind search (unlock_vault/trial_spawner_clear, neither of which has a
+// "depth" concept of their own), MineSearchRadius/MineBuriedExploreDepth
+// are both naturally 0, so this resolves to 0 - stay at the search
+// anchor's own Y, a sane default for a same-level structure search rather
+// than the buried-ore-specific "half the radius below."
 func (e *Environment) buriedExploreDepth() float64 {
 	if e.cfg.MineBuriedExploreDepth > 0 {
 		return float64(e.cfg.MineBuriedExploreDepth)
 	}
-	if e.cfg.MineSearchRadius <= 0 {
+	radius := e.blindSearchRadius()
+	if radius <= 0 {
 		return 0
 	}
-	return float64(e.cfg.MineSearchRadius) / 2
+	return float64(radius) / 2
 }
 
 // buriedExploreRadius returns half of MineBuriedExploreRadius (the
 // quadrant corners' horizontal distance from the mine-search anchor) —
 // see that field's own doc comment for why it's decoupled from
-// MineSearchRadius, which this falls back to for back-compat.
+// MineSearchRadius, which this falls back to for back-compat via
+// blindSearchRadius() - that fallback also covers unlock_vault/
+// trial_spawner_clear now, which have no MineSearchRadius of their own.
 func (e *Environment) buriedExploreRadius() float64 {
 	radius := e.cfg.MineBuriedExploreRadius
 	if radius <= 0 {
-		radius = e.cfg.MineSearchRadius
+		radius = e.blindSearchRadius()
 	}
 	if radius <= 0 {
 		return 0
@@ -2590,7 +2775,7 @@ func (e *Environment) buriedExploreRadius() float64 {
 // quadrant with it (see that constant's own doc comment); Reset's own call,
 // made before any reward exists to pay, simply discards it.
 func (e *Environment) markExploredQuadrant(x, y, z float64) (newlyExplored int) {
-	if !e.mineTargetMemoryEnabled() || e.cfg.MineSearchRadius <= 0 {
+	if !e.blindSearchActive() || e.blindSearchRadius() <= 0 {
 		return 0
 	}
 	half := e.buriedExploreRadius()
@@ -2618,16 +2803,20 @@ func (e *Environment) markExploredQuadrant(x, y, z float64) (newlyExplored int) 
 // mineDx/Dy/Dz is — an actual block delta from (x, y, z), not a unit
 // vector. The Y component always aims half the search radius *below* the
 // anchor (see exploredQuadrants' own doc comment on why this is downward-
-// only, not a per-quadrant choice). valid is false (dx/dy/dz left at the
-// zero value) outside mineTargetMemoryEnabled() tasks, once the real
-// target has ever been seen (mineEverSeen — the memory-map-backed
-// mineDx/Dy/Dz is a strictly better signal from then on, see its own doc
-// comment), every quadrant has already been entered, or
-// Config.MineSearchRadius isn't positive (mirrors FindVisibleBlock's own
-// "<=0 means not meaningfully configured" handling rather than inventing a
-// different convention here).
+// only, not a per-quadrant choice) - 0 for a non-mine blind search, see
+// buriedExploreDepth's own doc comment. valid is false (dx/dy/dz left at
+// the zero value) outside blindSearchActive() episodes (mine_buried/
+// chain_mine, or - generalized, docs/plans/32-cross-task-exploration-and-
+// search.md (mc-rsi-trainer, local/untracked) - unlock_vault/
+// trial_spawner_clear[_ominous]), once the real target has ever been
+// found (blindSearchTargetFound() — a strictly better signal exists from
+// then on: mineDx/Dy/Dz for mine, vaultDx/Dy/Dz-style fields for the
+// others), every quadrant has already been entered, or blindSearchRadius()
+// isn't positive (mirrors FindVisibleBlock's own "<=0 means not
+// meaningfully configured" handling rather than inventing a different
+// convention here).
 func (e *Environment) observationUnknownDirection(x, y, z float64) (dx, dy, dz float64, valid bool) {
-	if !e.mineTargetMemoryEnabled() || e.mineEverSeen || e.cfg.MineSearchRadius <= 0 {
+	if !e.blindSearchActive() || e.blindSearchTargetFound() || e.blindSearchRadius() <= 0 {
 		return 0, 0, 0, false
 	}
 	half := e.buriedExploreRadius()
@@ -3899,14 +4088,28 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	}
 	if gotoActive && newDistance <= e.cfg.ArrivalThreshold {
 		if e.compositeGotoTask() {
-			// "Go there, then mine/craft": reaching the target pays once
-			// but doesn't end the episode - the mine or craft still has to
-			// happen. During a buried-target search specifically, this
-			// bonus is paid per-quadrant instead (see markExploredQuadrant's
-			// call below and arrivalBonus's own doc comment) - e.arrived is
-			// still set so actionLegal's mask-gating keeps working, but
-			// nothing is paid through this branch for that case.
-			if e.buriedTargetActive() {
+			// "Go there, then mine/craft/use-vault/clear-spawner":
+			// reaching the target pays once but doesn't end the episode -
+			// the real task still has to happen. During a buried-target or
+			// non-mine blind search specifically (buriedTargetActive(),
+			// or its generalized unlock_vault/trial_spawner_clear[_ominous]
+			// counterpart nonMineBlindSearchActive() - docs/plans/
+			// 32-cross-task-exploration-and-search.md, mc-rsi-trainer,
+			// local/untracked - since markExploredQuadrant's own
+			// unconditional call below already pays this same bonus
+			// per-quadrant for those too, not just mine_buried/chain_mine),
+			// this bonus is paid per-quadrant instead (see
+			// markExploredQuadrant's call below and arrivalBonus's own doc
+			// comment) - e.arrived is still set so actionLegal's
+			// mask-gating keeps working, but nothing is paid through this
+			// branch for that case (double-paying both here and through
+			// markExploredQuadrant was found live writing this
+			// generalization's own test). nonMineBlindSearchActive(), not
+			// the broader blindSearchActive() - chain_mine's gather/table/
+			// place/use phases need to keep paying normally here exactly
+			// as before (same root cause as blindSearchActive()'s own doc
+			// comment describes for currentGoToTarget()/dispatchGoToTarget()).
+			if e.buriedTargetActive() || e.nonMineBlindSearchActive() {
 				e.arrived = true
 			} else if !e.arrived {
 				reward += arrivalBonus
@@ -5016,15 +5219,26 @@ func (e *Environment) clearChainDrops(ctx context.Context) {
 }
 
 // compositeGotoTask reports whether this episode is "go to the target, then
-// mine/craft there": the goto task active alongside a mine or craft task.
-// Reaching the target doesn't end such an episode. goToTargetActive(), not
-// the raw !GoToTargetDisabled this used before buried-target exploration
-// existed: mine_buried/chain_mine's target is always configured
-// (MineTargetBlock/ChainMineTargetBlock), so this now also covers the
-// buried-search window, giving it the same "arriving doesn't end the
-// episode" treatment any other goto-then-mine task already had.
+// mine/craft/use-vault/clear-spawner there": the goto task active
+// alongside another real task. Reaching the target doesn't end such an
+// episode. goToTargetActive(), not the raw !GoToTargetDisabled this used
+// before buried-target exploration existed: mine_buried/chain_mine's
+// target is always configured (MineTargetBlock/ChainMineTargetBlock), so
+// this now also covers the buried-search window, giving it the same
+// "arriving doesn't end the episode" treatment any other goto-then-mine
+// task already had.
+//
+// UnlockVaultSearchRadius/TrialSpawnerSearchRadius generalize this same
+// treatment to unlock_vault/trial_spawner_clear[_ominous] (docs/plans/
+// 32-cross-task-exploration-and-search.md, mc-rsi-trainer, local/
+// untracked) - found live writing this generalization's own test:
+// without this, arriving at the vault's resolved position (or an
+// unexplored quadrant corner) fell through to the plain "goto" branch
+// below and ended the episode outright, before the bot ever got a chance
+// to actually use the vault or let combat clear the spawner.
 func (e *Environment) compositeGotoTask() bool {
-	return e.goToTargetActive() && (e.cfg.MineTargetBlock != "" || e.cfg.CraftTargetItem != "")
+	return e.goToTargetActive() && (e.cfg.MineTargetBlock != "" || e.cfg.CraftTargetItem != "" ||
+		e.cfg.UnlockVaultSearchRadius > 0 || e.cfg.TrialSpawnerSearchRadius > 0)
 }
 
 // taskActionReady reports whether the mine or craft this episode's target is

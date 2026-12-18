@@ -142,6 +142,15 @@ type Config struct {
 	// This field is a pure knob — the trainer/curriculum owns the value
 	// for the run's ore band; rlenv never hardcodes a distribution.
 	// <= 0 keeps the legacy MineSearchRadius/2 behavior for back-compat.
+	// Generalized (docs/plans/32-cross-task-exploration-and-search.md,
+	// mc-rsi-trainer, local/untracked): the <= 0 fallback now reads
+	// blindSearchRadius() instead of MineSearchRadius directly, so
+	// unlock_vault/trial_spawner_clear[_ominous] episodes (which have no
+	// MineSearchRadius of their own) also get a usable depth - in
+	// practice 0 for them (no UnlockVaultSearchRadius/
+	// TrialSpawnerSearchRadius-derived depth formula exists), which is
+	// the right default: stay at the search anchor's own Y, since neither
+	// task is about digging downward the way buried ore is.
 	MineBuriedExploreDepth int
 
 	// MineBuriedExploreRadius is how far from the mine-search anchor
@@ -165,6 +174,12 @@ type Config struct {
 	// block" easier than intended; this field lets the patrol box scale
 	// independently. <= 0 keeps the legacy MineSearchRadius/2 behavior for
 	// back-compat, same convention as MineBuriedExploreDepth above.
+	// Generalized (docs/plans/32-cross-task-exploration-and-search.md,
+	// mc-rsi-trainer, local/untracked): the <= 0 fallback now reads
+	// blindSearchRadius() instead of MineSearchRadius directly, so
+	// unlock_vault/trial_spawner_clear[_ominous] episodes also get a
+	// usable patrol radius, derived from their own
+	// UnlockVaultSearchRadius/TrialSpawnerSearchRadius field.
 	MineBuriedExploreRadius int
 
 	// SleepSearchRadius, if > 0, enables ActionSleep: FindNearestBed
