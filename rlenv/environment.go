@@ -610,6 +610,16 @@ const selfPreservationDistance = 3.0
 // be ActionWait, or may keep targeting the same blocked location, while the
 // server continues applying damage. The normal reward still charges the
 // health loss.
+//
+// When the most recent ClientboundDamageEvent (agent.GetLastDamageEvent,
+// docs/plans/34-sudden-damage-interrupt.md, local to mc-rsi-trainer and
+// untracked) resolved an attacker position, the two candidate flee points
+// below are redirected to flee away from that position instead of the
+// fixed +X/+Z pair - fleeing toward an unseen attacker instead of away
+// from it would be worse than not reacting at all. Falls back to the
+// original fixed pair whenever no position resolves (environmental
+// damage, or an attacker whose position was never tracked), so behavior
+// is unchanged in that case.
 func (e *Environment) moveAwayFromDamage(ctx context.Context) {
 	if !e.prevHealthKnown {
 		return
@@ -622,13 +632,21 @@ func (e *Environment) moveAwayFromDamage(ctx context.Context) {
 	if !ok {
 		return
 	}
+	targets := [][3]float64{
+		{pos.X + selfPreservationDistance, pos.Y, pos.Z},
+		{pos.X, pos.Y, pos.Z + selfPreservationDistance},
+	}
+	if ax, _, az, hasPosition, _, _, dmgKnown := e.agent.GetLastDamageEvent(); dmgKnown && hasPosition {
+		if dx, dz := pos.X-ax, pos.Z-az; math.Hypot(dx, dz) > 0.01 {
+			mag := math.Hypot(dx, dz)
+			fleeX, fleeZ := pos.X+dx/mag*selfPreservationDistance, pos.Z+dz/mag*selfPreservationDistance
+			targets = [][3]float64{{fleeX, pos.Y, fleeZ}}
+		}
+	}
 	moveCtx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 	defer cancel()
 	e.cancelInflight()
-	for _, target := range [][3]float64{
-		{pos.X + selfPreservationDistance, pos.Y, pos.Z},
-		{pos.X, pos.Y, pos.Z + selfPreservationDistance},
-	} {
+	for _, target := range targets {
 		if err := e.agent.MoveTo(moveCtx, target[0], target[1], target[2], false); err == nil {
 			return
 		}
@@ -1137,7 +1155,8 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	creeperIgnited, creeperIgnitedKnown := e.creeperIgnitedNow(ctx)
 	heardWardenX, heardWardenY, heardWardenZ, heardWardenAge, heardWardenKnown := e.heardWardenSoundNow()
 	lodestoneX, lodestoneY, lodestoneZ, lodestoneSameDimension, lodestoneKnown := e.lodestoneTargetNow()
-	obs := buildObservation(x, y, z, yaw, pitch, resetGoalX, resetGoalY, resetGoalZ, health, food, saturation, healthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, e.goToTargetActive(), e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", wardenAnger, wardenRoaring, wardenApplicable, heardWardenX, heardWardenY, heardWardenZ, heardWardenAge, heardWardenKnown, lodestoneX, lodestoneY, lodestoneZ, lodestoneSameDimension, lodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0, e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible, e.cfg.TrialSpawnerSearchRadius > 0, e.avoidMuffledNow(x, y, z), e.sculkWarningLevelNormNow(), creeperIgnited, creeperIgnitedKnown)
+	justTookDamageX, justTookDamageZ, justTookDamageHasPosition, justTookDamageHostile, justTookDamageAge, justTookDamageKnown := e.justTookDamageNow()
+	obs := buildObservation(x, y, z, yaw, pitch, resetGoalX, resetGoalY, resetGoalZ, health, food, saturation, healthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, e.goToTargetActive(), e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", wardenAnger, wardenRoaring, wardenApplicable, heardWardenX, heardWardenY, heardWardenZ, heardWardenAge, heardWardenKnown, lodestoneX, lodestoneY, lodestoneZ, lodestoneSameDimension, lodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0, e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible, e.cfg.TrialSpawnerSearchRadius > 0, e.avoidMuffledNow(x, y, z), e.sculkWarningLevelNormNow(), creeperIgnited, creeperIgnitedKnown, justTookDamageX, justTookDamageZ, justTookDamageHasPosition, justTookDamageHostile, justTookDamageAge, justTookDamageKnown)
 	// Seed Config.StuckTimeout's baseline with this episode's starting
 	// observation, not nil — a bot that's already idle from the very first
 	// Step (nothing moved it since Reset) should count toward the timeout
@@ -1569,6 +1588,20 @@ func (e *Environment) wardenAngerAndPose() (anger int32, roaring, applicable boo
 // agent.GetLastHeardWardenSound's own doc comment.
 func (e *Environment) heardWardenSoundNow() (x, y, z, secondsAgo float64, known bool) {
 	return e.agent.GetLastHeardWardenSound()
+}
+
+// justTookDamageNow returns the horizontal position (x/z - y is never
+// resolved, see agent.GetLastDamageEvent's own doc comment), whether a
+// position resolved at all, whether it classified as hostile, and age
+// (seconds) of the most recent damage this bot took - a fully ambient
+// signal, deliberately not gated on any task Kind or Config field at
+// all, the same way heardWardenSoundNow isn't (docs/plans/
+// 34-sudden-damage-interrupt.md, mc-rsi-trainer, local/untracked;
+// docs/plans/33-ambient-vs-task-gated-observation-signals.md's own
+// recommendation).
+func (e *Environment) justTookDamageNow() (x, z float64, hasPosition, hostile bool, secondsAgo float64, known bool) {
+	x, _, z, hasPosition, hostile, secondsAgo, known = e.agent.GetLastDamageEvent()
+	return x, z, hasPosition, hostile, secondsAgo, known
 }
 
 // avoidThrowTarget resolves ActionThrowSnowball's target coordinates and
@@ -3589,7 +3622,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 			cancelAction()
 			return rl.StepResult{}, fmt.Errorf("rlenv: dispatching %s: %w", dispatch.name, err)
 		}
-		resolved, actionErr, err := e.awaitStep(ctx, completion)
+		resolved, actionErr, interruptedByDamage, err := e.awaitStep(ctx, completion)
 		if err != nil {
 			cancelAction()
 			return rl.StepResult{}, err
@@ -3654,9 +3687,21 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 			}
 		} else {
 			e.inflight = &inflightAction{cancel: cancelAction, completion: completion, name: dispatch.name, targetKind: dispatch.targetKind, fromX: fromPos.X, fromY: fromPos.Y, fromZ: fromPos.Z}
-			e.consecutiveStepTimeouts++
-			if pos, _, _, ok := e.agent.GetPosition(); ok && fromOk {
-				log.Printf("rlenv: dispatched %s (target=%s) from (%.2f,%.2f,%.2f) did not resolve within StepTimeout at (%.2f,%.2f,%.2f) - consecutiveStepTimeouts now %d agent=%s", dispatch.name, dispatch.targetKind, fromPos.X, fromPos.Y, fromPos.Z, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
+			if interruptedByDamage {
+				// Not the dispatched action's fault - nothing wrong with
+				// it, something urgent just happened - so this does NOT
+				// count toward consecutiveStepTimeouts, unlike a genuine
+				// StepTimeout below. See awaitStep's own doc comment
+				// (docs/plans/34-sudden-damage-interrupt.md, local to
+				// mc-rsi-trainer and untracked).
+				if pos, _, _, ok := e.agent.GetPosition(); ok && fromOk {
+					log.Printf("rlenv: dispatched %s (target=%s) from (%.2f,%.2f,%.2f) interrupted by damage at (%.2f,%.2f,%.2f) - still running in background, consecutiveStepTimeouts unchanged at %d agent=%s", dispatch.name, dispatch.targetKind, fromPos.X, fromPos.Y, fromPos.Z, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
+				}
+			} else {
+				e.consecutiveStepTimeouts++
+				if pos, _, _, ok := e.agent.GetPosition(); ok && fromOk {
+					log.Printf("rlenv: dispatched %s (target=%s) from (%.2f,%.2f,%.2f) did not resolve within StepTimeout at (%.2f,%.2f,%.2f) - consecutiveStepTimeouts now %d agent=%s", dispatch.name, dispatch.targetKind, fromPos.X, fromPos.Y, fromPos.Z, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
+				}
 			}
 		}
 	}
@@ -4506,8 +4551,9 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	stepHeardWardenX, stepHeardWardenY, stepHeardWardenZ, stepHeardWardenAge, stepHeardWardenKnown := e.heardWardenSoundNow()
 	stepLodestoneX, stepLodestoneY, stepLodestoneZ, stepLodestoneSameDimension, stepLodestoneKnown := e.lodestoneTargetNow()
 	stepCreeperIgnited, stepCreeperIgnitedKnown := e.creeperIgnitedNow(ctx)
+	stepJustTookDamageX, stepJustTookDamageZ, stepJustTookDamageHasPosition, stepJustTookDamageHostile, stepJustTookDamageAge, stepJustTookDamageKnown := e.justTookDamageNow()
 	e.updateSculkWarningLevel(x, y, z)
-	obs := buildObservation(x, y, z, yaw, pitch, goalX, goalY, goalZ, newHealth, food, saturation, newHealthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, gotoActive, e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", stepWardenAnger, stepWardenRoaring, stepWardenApplicable, stepHeardWardenX, stepHeardWardenY, stepHeardWardenZ, stepHeardWardenAge, stepHeardWardenKnown, stepLodestoneX, stepLodestoneY, stepLodestoneZ, stepLodestoneSameDimension, stepLodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0, e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible, e.cfg.TrialSpawnerSearchRadius > 0, e.avoidMuffledNow(x, y, z), e.sculkWarningLevelNormNow(), stepCreeperIgnited, stepCreeperIgnitedKnown)
+	obs := buildObservation(x, y, z, yaw, pitch, goalX, goalY, goalZ, newHealth, food, saturation, newHealthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, gotoActive, e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", stepWardenAnger, stepWardenRoaring, stepWardenApplicable, stepHeardWardenX, stepHeardWardenY, stepHeardWardenZ, stepHeardWardenAge, stepHeardWardenKnown, stepLodestoneX, stepLodestoneY, stepLodestoneZ, stepLodestoneSameDimension, stepLodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0, e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible, e.cfg.TrialSpawnerSearchRadius > 0, e.avoidMuffledNow(x, y, z), e.sculkWarningLevelNormNow(), stepCreeperIgnited, stepCreeperIgnitedKnown, stepJustTookDamageX, stepJustTookDamageZ, stepJustTookDamageHasPosition, stepJustTookDamageHostile, stepJustTookDamageAge, stepJustTookDamageKnown)
 
 	// Config.StuckTimeout: force the episode done once too many consecutive
 	// Steps have reproduced the exact same observation — see its doc
@@ -4603,7 +4649,7 @@ func observationsEqual(a, b []float32) bool {
 }
 
 // awaitStep waits, bounded by Config.StepTimeout, for completion (the
-// models.Completion the dispatched action returned) to resolve. Three
+// models.Completion the dispatched action returned) to resolve. Four
 // outcomes:
 //   - completion resolves within the timeout: actionErr is its own
 //     outcome (nil on success) - Step's own final position/observation
@@ -4614,26 +4660,74 @@ func observationsEqual(a, b []float32) bool {
 //     consecutiveStepTimeouts' own doc comment for why the caller still
 //     counts it toward the same give-up budget as a timeout, not silently
 //     discards it the way this used to.
-//   - Config.StepTimeout elapses first: resolved=false, actionErr=nil -
-//     not an error (see Step's doc comment) — the dispatched action may
-//     still be running in the background past this call.
+//   - Config.StepTimeout elapses first: resolved=false, actionErr=nil,
+//     interruptedByDamage=false - not an error (see Step's doc comment)
+//     — the dispatched action may still be running in the background
+//     past this call.
+//   - the agent takes damage before either of the above: resolved=false,
+//     interruptedByDamage=true - the wait is cut short deliberately (see
+//     below), well before Config.StepTimeout, so Step's caller can react
+//     (e.g. moveAwayFromDamage) while the situation is still unfolding,
+//     per docs/plans/34-sudden-damage-interrupt.md (local to
+//     mc-rsi-trainer and untracked) - a single dispatched action can run
+//     for seconds, and waiting out whatever's left of it before reacting
+//     risked the bot dying from a second or third hit first. The
+//     dispatched action itself is NOT canceled by this - exactly like an
+//     ordinary StepTimeout, it keeps running in the background and the
+//     caller still tracks it via inflight; only this wait is shortened.
+//     This is deliberately not a repeat of the SetMoveInterruptCheck/
+//     withMoveInterrupt mechanism (tried and reverted twice, mc-agent
+//     v0.0.64/v0.0.65, docs/plans/21-buried-mining-success.md) which
+//     tried to cancel the action's own physical execution mid-path.
 //   - ctx is canceled by the caller: propagated as a real error via err,
 //     since that's a caller-initiated abort, distinguished from our own
-//     StepTimeout by checking ctx's own error after the wait.
+//     StepTimeout/damage-interrupt by checking ctx's own error after the
+//     wait.
 //
 // resolved reports whether the action finished within the timeout; false
 // means it is still running and the caller must track it (see inflight).
-func (e *Environment) awaitStep(ctx context.Context, completion models.Completion) (resolved bool, actionErr error, err error) {
+//
+// Mechanism: completion.Wait(stepCtx) (models.Completion's real
+// implementation, chanCompletion.Wait, is a plain select on stepCtx.Done())
+// already reacts instantly to stepCtx being canceled by any means, not
+// only its own deadline firing - so a short-lived watcher goroutine races
+// e.agent.DamageSignal() (agent.DamageSignal's own doc comment) against
+// stepCtx and cancels stepCtx the instant damage lands, short-circuiting
+// the wait below. The goroutine always exits on its own once either
+// branch fires - no leak.
+//
+// Known, accepted edge case: a damage event landing in the narrow window
+// between moveAwayFromDamage's own health-snapshot read at the top of a
+// Step and this function's own DamageSignal() call moments later, within
+// that same Step, could in principle be missed by both checks for that
+// one Step. Narrow and low-probability, same character as several other
+// timing edges already documented throughout this file - not fixed here.
+func (e *Environment) awaitStep(ctx context.Context, completion models.Completion) (resolved bool, actionErr error, interruptedByDamage bool, err error) {
 	stepCtx, cancel := context.WithTimeout(ctx, e.cfg.StepTimeout)
 	defer cancel()
+	damageCh := e.agent.DamageSignal()
+	damaged := make(chan struct{})
+	go func() {
+		select {
+		case <-damageCh:
+			close(damaged)
+			cancel() // short-circuits completion.Wait below immediately
+		case <-stepCtx.Done():
+		}
+	}()
 	waitErr := completion.Wait(stepCtx)
+	select {
+	case <-damaged:
+		interruptedByDamage = true
+	default:
+	}
 	if waitErr != nil && ctx.Err() != nil {
-		return false, nil, ctx.Err()
+		return false, nil, false, ctx.Err()
 	}
 	if stepCtx.Err() != nil {
-		return false, nil, nil
+		return false, nil, interruptedByDamage, nil
 	}
-	return true, waitErr, nil
+	return true, waitErr, false, nil
 }
 
 // inflightAction is a dispatched action that outlived its step.

@@ -362,6 +362,26 @@ type fakeAgent struct {
 	heardWardenAge   float64
 	heardWardenKnown bool
 
+	// Plan 34 simulation (docs/plans/34-sudden-damage-interrupt.md,
+	// local to mc-rsi-trainer and untracked): a simulated
+	// agent.GetLastDamageEvent "fix", mirroring heardWardenX/Y/Z/Age/
+	// Known's own shape, plus a directly test-settable damageSignalCh
+	// (tests close it themselves to simulate onDamageEvent's
+	// fireDamageSignal firing mid-wait - a nil channel here, the zero
+	// value, blocks forever in a select exactly like "no damage yet"
+	// should).
+	lastDamageX           float64
+	lastDamageZ           float64
+	lastDamageHasPosition bool
+	lastDamageHostile     bool
+	lastDamageAge         float64
+	lastDamageKnown       bool
+	damageSignalCh        chan struct{}
+
+	// lastMoveToX/Y/Z record MoveTo's most recent target, for tests that
+	// check which point moveAwayFromDamage actually chose to flee to.
+	lastMoveToX, lastMoveToY, lastMoveToZ float64
+
 	// Gap 1 simulation (docs/plans/29-ancient-city-readiness.md, local to
 	// mc-rsi-trainer and untracked): a simulated sculk-shriek sighting
 	// and a simulated direct Warden nearby-warning sound, each with its
@@ -1044,6 +1064,7 @@ func (f *fakeAgent) FollowStatus(context.Context) string { return "" }
 func (f *fakeAgent) MoveTo(ctx context.Context, x, y, z float64, _ bool) error {
 	f.mu.Lock()
 	f.moveToWithChatCalls++
+	f.lastMoveToX, f.lastMoveToY, f.lastMoveToZ = x, y, z
 	err := f.moveToWithChatErr
 	delay := f.moveToWithChatDelay
 	f.mu.Unlock()
@@ -1265,6 +1286,63 @@ func (f *fakeAgent) GetLastHeardWardenSound() (x, y, z, secondsAgo float64, know
 		return 0, 0, 0, 0, false
 	}
 	return f.heardWardenX, f.heardWardenY, f.heardWardenZ, f.heardWardenAge, true
+}
+
+// setLastDamageEvent simulates a just-recorded onDamageEvent - known=false
+// if never called, matching agent.GetLastDamageEvent's own contract.
+func (f *fakeAgent) setLastDamageEvent(x, z float64, hasPosition, hostile bool, secondsAgo float64) {
+	f.mu.Lock()
+	f.lastDamageX, f.lastDamageZ = x, z
+	f.lastDamageHasPosition = hasPosition
+	f.lastDamageHostile = hostile
+	f.lastDamageAge = secondsAgo
+	f.lastDamageKnown = true
+	f.mu.Unlock()
+}
+
+// GetLastDamageEvent reports the simulated damage-event "fix" set by
+// setLastDamageEvent — known=false if never set, matching
+// agent.GetLastDamageEvent's own contract (y is always 0 — see that
+// method's own doc comment on why y is never resolved).
+func (f *fakeAgent) GetLastDamageEvent() (x, y, z float64, hasPosition, hostile bool, secondsAgo float64, known bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.lastDamageKnown {
+		return 0, 0, 0, false, false, 0, false
+	}
+	return f.lastDamageX, 0, f.lastDamageZ, f.lastDamageHasPosition, f.lastDamageHostile, f.lastDamageAge, true
+}
+
+// DamageSignal reports the test-settable damageSignalCh directly - tests
+// close it themselves (after assigning a fresh chan struct{} to it) to
+// simulate onDamageEvent's fireDamageSignal firing mid-Step; the zero
+// value (nil) blocks forever in a select, matching "no damage yet."
+func (f *fakeAgent) DamageSignal() <-chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.damageSignalCh
+}
+
+// armDamageSignal gives DamageSignal a fresh, open channel to return -
+// call before a test's own fireDamageSignal so awaitStep's watcher
+// goroutine has something live to select on.
+func (f *fakeAgent) armDamageSignal() {
+	f.mu.Lock()
+	f.damageSignalCh = make(chan struct{})
+	f.mu.Unlock()
+}
+
+// fireDamageSignal closes the current damageSignalCh (simulating
+// onDamageEvent's own agent.fireDamageSignal) - armDamageSignal must be
+// called first in these tests, since DamageSignal here is a direct field
+// read, not the real agent's lazy-allocate-on-first-call shape.
+func (f *fakeAgent) fireDamageSignal() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.damageSignalCh != nil {
+		close(f.damageSignalCh)
+		f.damageSignalCh = nil
+	}
 }
 
 // GetLastSculkShriek reports the simulated sculk-shriek sighting -

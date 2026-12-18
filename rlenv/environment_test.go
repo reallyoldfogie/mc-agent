@@ -89,13 +89,15 @@ func TestObservationSizeAndActionSpace(t *testing.T) {
 	// 29-ancient-city-readiness.md (local/untracked) gaps 2 and 1
 	// respectively; 127-128 are creeperIgnited/creeperIgnitedKnown,
 	// added by docs/plans/31-cross-task-mob-reactivity.md (local/
-	// untracked) Part 5 — see observation.go's own doc comment on
-	// observationSize for the full layout. This exact value is also what
-	// makes cmd/rl-train's EnvironmentID
-	// ("mc-agent-rlenv:actions=%d:obs=%d") automatically reject an old
-	// checkpoint trained against a shorter observation.
-	if got := env.ObservationSize(); got != 129 {
-		t.Fatalf("ObservationSize() = %d, want 129", got)
+	// untracked) Part 5; 129-134 are justTookDamageDx/Dz/HasPosition/
+	// Hostile/Age/Known, added by docs/plans/
+	// 34-sudden-damage-interrupt.md (local/untracked) — see
+	// observation.go's own doc comment on observationSize for the full
+	// layout. This exact value is also what makes cmd/rl-train's
+	// EnvironmentID ("mc-agent-rlenv:actions=%d:obs=%d") automatically
+	// reject an old checkpoint trained against a shorter observation.
+	if got := env.ObservationSize(); got != 135 {
+		t.Fatalf("ObservationSize() = %d, want 135", got)
 	}
 	if got := env.ActionSpace(); got != rlenv.NumActions {
 		t.Fatalf("ActionSpace() = %d, want %d", got, rlenv.NumActions)

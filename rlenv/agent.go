@@ -125,6 +125,25 @@ type LiveAgent interface {
 	// all - hearing doesn't require seeing or even targeting a Warden.
 	GetLastHeardWardenSound() (x, y, z, secondsAgo float64, known bool)
 
+	// GetLastDamageEvent reports the position (x/z only - y is never
+	// resolved, see agent.lastDamageEvent's own doc comment), whether a
+	// position resolved at all, whether it classified as hostile (a mob/
+	// player/projectile attack, not routine environmental damage), and
+	// age (seconds since it happened) of the most recent damage this bot
+	// took - see agent.GetLastDamageEvent's own doc comment
+	// (docs/plans/34-sudden-damage-interrupt.md, mc-rsi-trainer, local/
+	// untracked). known is false if no damage has ever been recorded
+	// this connection. Not gated on any task Kind, the same way
+	// GetLastHeardWardenSound isn't.
+	GetLastDamageEvent() (x, y, z float64, hasPosition, hostile bool, secondsAgo float64, known bool)
+
+	// DamageSignal returns a channel that closes the next time this
+	// agent takes damage after this call - see agent.DamageSignal's own
+	// doc comment. Environment.awaitStep races its dispatch wait against
+	// this so a hit landing mid-action interrupts that wait immediately,
+	// rather than only being noticed at the next Step boundary.
+	DamageSignal() <-chan struct{}
+
 	// GetLastSculkShriek reports the position, age (seconds since
 	// heard), and monotonic sequence number of the most recently
 	// recognized sculk-shriek world event - see

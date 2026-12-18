@@ -652,6 +652,41 @@ import (
 //	          visible but not yet reporting" from "a visible creeper is
 //	          confirmed not ignited," same zero-value-disambiguation
 //	          shape as heardWardenKnown/lodestoneKnown above).
+//	index 129: justTookDamageDx — horizontal x delta (attacker's last
+//	          known position minus the bot's current x, divided by
+//	          obsDistanceScale when normalized) to the attacker that
+//	          caused the most recent ClientboundDamageEvent this bot
+//	          took, computed fresh from the bot's current x/z each call
+//	          the same way heardWardenDx is - 0.0 if no position ever
+//	          resolved (see index 131) or no damage has ever been
+//	          recorded (index 134) - docs/plans/
+//	          34-sudden-damage-interrupt.md (local to mc-rsi-trainer and
+//	          untracked). y is never resolved (agent.GetLastDamageEvent's
+//	          own fallback chain is horizontal-only, mirroring knockback
+//	          itself), so there is no justTookDamageDy.
+//	index 130: justTookDamageDz — the z-axis counterpart to index 129.
+//	index 131: justTookDamageHasPosition — 1.0 if the most recent damage
+//	          event's attacker position actually resolved (index 129/130
+//	          mean something), 0.0 if damage happened but no position
+//	          resolved (e.g. starvation, or an untracked attacker) -
+//	          distinct from index 134 below, since a damage event can be
+//	          known without a position.
+//	index 132: justTookDamageHostile — 1.0 if the most recent damage
+//	          event classified as hostile (a mob/player/projectile
+//	          attack or an explosion, per agent.damageTypeIsHostile),
+//	          0.0 for routine environmental damage (fall, drown, starve,
+//	          fire, etc.) or if no damage has ever been recorded.
+//	index 133: justTookDamageAge — seconds since the most recent damage
+//	          event, capped the same way heardWardenAge is (index 94),
+//	          0.0 if none has ever been recorded.
+//	index 134: justTookDamageKnown — 1.0 once any ClientboundDamageEvent
+//	          has ever been recorded for this bot this connection, 0.0
+//	          otherwise - same zero-value-disambiguation role as
+//	          creeperIgnitedKnown/heardWardenKnown above. Deliberately
+//	          ungated on any Config field or task Kind at all, the same
+//	          "observable regardless of task" reasoning creeperIgnited/
+//	          avoidMuffled already use (docs/plans/
+//	          33-ambient-vs-task-gated-observation-signals.md).
 //
 // Indices 97-101 are new relative to the 97-length observation every
 // policy checkpointed before Phase B was trained against; indices 102-108
@@ -681,7 +716,11 @@ import (
 // nearby, or no creeper happening to be in range, by coincidence costs
 // nothing extra to represent), not a behavior change for any existing
 // policy that's simply never encountered either during evaluation.
-const observationSize = 129
+// Indices 129-134 are new again relative to that 129-length observation,
+// for plan 34's ambient sudden-damage signal - deliberately ungated on
+// any config field, the same "observable regardless of task" reasoning
+// creeperIgnited/avoidMuffled above already use.
+const observationSize = 135
 
 // NormalizedObservation's scales (Config.NormalizeObservation): every feature
 // divided by the largest magnitude it normally takes, so they all land near
@@ -717,7 +756,7 @@ const (
 // 14-16). yaw/pitch are float64 to match models.Position.GetPosition's
 // return type; every feature in Values is float32 regardless
 // (rl.Observation's contract).
-func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool, avoidX, avoidY, avoidZ float64, avoidVisible, avoidActive bool, wardenAnger int32, wardenRoaring, wardenApplicable bool, heardWardenX, heardWardenY, heardWardenZ, heardWardenAgeSeconds float64, heardWardenKnown bool, lodestoneX, lodestoneY, lodestoneZ float64, lodestoneSameDimension, lodestoneKnownIn bool, vaultX, vaultY, vaultZ float64, vaultVisible, vaultKeyHeld, vaultActive bool, trialSpawnerX, trialSpawnerY, trialSpawnerZ float64, trialSpawnerVisible, trialSpawnerActive bool, avoidMuffled bool, sculkWarningLevelNorm float32, creeperIgnited, creeperIgnitedKnown bool) rl.Observation {
+func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, targetZ float64, health float32, food int32, saturation float32, healthKnown bool, mineX, mineY, mineZ float64, mineVisible bool, unknownDxIn, unknownDyIn, unknownDzIn float64, unknownValidIn bool, craftReady bool, goToActive, mineActive, craftActive, normalize bool, chain chainObs, isNight bool, timeUntilDawnIn int64, timeOfDayKnown bool, bedX, bedY, bedZ float64, bedVisible bool, equipReady, equipActive bool, pickupX, pickupY, pickupZ float64, pickupVisible, pickupActive bool, flyTargetX, flyTargetY, flyTargetZ float64, flyActive, isFlying, hasElytra bool, rideX, rideY, rideZ float64, rideVisible, isMounted, rideActive bool, combatX, combatY, combatZ float64, combatHealth float32, combatVisible, combatActive bool, placeReady, placeActive bool, followTargetVisible, isFollowing, followActive bool, creeperX, creeperY, creeperZ float64, creeperVisible, creeperActive bool, spearX, spearY, spearZ float64, spearVisible, spearActive bool, maceX, maceY, maceZ float64, maceVisible, maceActive bool, portalX, portalY, portalZ float64, portalVisible, portalActive bool, frameX, frameY, frameZ float64, frameVisible, frameActive bool, craftIngredientX, craftIngredientY, craftIngredientZ float64, craftIngredientValidIn bool, placeIngredientX, placeIngredientY, placeIngredientZ float64, placeIngredientValidIn bool, pillarUpReady, pillarUpActive bool, isSneaking bool, avoidX, avoidY, avoidZ float64, avoidVisible, avoidActive bool, wardenAnger int32, wardenRoaring, wardenApplicable bool, heardWardenX, heardWardenY, heardWardenZ, heardWardenAgeSeconds float64, heardWardenKnown bool, lodestoneX, lodestoneY, lodestoneZ float64, lodestoneSameDimension, lodestoneKnownIn bool, vaultX, vaultY, vaultZ float64, vaultVisible, vaultKeyHeld, vaultActive bool, trialSpawnerX, trialSpawnerY, trialSpawnerZ float64, trialSpawnerVisible, trialSpawnerActive bool, avoidMuffled bool, sculkWarningLevelNorm float32, creeperIgnited, creeperIgnitedKnown bool, justTookDamageX, justTookDamageZ float64, justTookDamageHasPositionIn, justTookDamageHostileIn bool, justTookDamageAgeSeconds float64, justTookDamageKnownIn bool) rl.Observation {
 	known := float32(0)
 	if healthKnown {
 		known = 1
@@ -837,6 +876,24 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 	placeIngredientDx, placeIngredientDy, placeIngredientDz, placeIngredientValid := float32(0), float32(0), float32(0), float32(0)
 	if placeIngredientValidIn {
 		placeIngredientDx, placeIngredientDy, placeIngredientDz, placeIngredientValid = float32(placeIngredientX-x), float32(placeIngredientY-y), float32(placeIngredientZ-z), 1
+	}
+	// justTookDamageDx/Dz/HasPositionFlag/HostileFlag/Age/KnownFlag: a
+	// one-time "fix" from the most recent ClientboundDamageEvent this bot
+	// took, computed fresh from the bot's current x/z each call the same
+	// way heardWardenDx/Dy/Dz is - docs/plans/
+	// 34-sudden-damage-interrupt.md (local to mc-rsi-trainer and
+	// untracked). Not gated on any task Kind or config at all, per plan
+	// 33's own ambient-signal recommendation.
+	justTookDamageDx, justTookDamageDz := float32(0), float32(0)
+	justTookDamageHasPositionFlag, justTookDamageHostileFlag, justTookDamageAge, justTookDamageKnownFlag := float32(0), float32(0), float32(0), float32(0)
+	if justTookDamageKnownIn {
+		justTookDamageKnownFlag = 1
+		justTookDamageHostileFlag = boolToFloat32(justTookDamageHostileIn)
+		justTookDamageAge = float32(math.Min(justTookDamageAgeSeconds, wardenHeardAgeCapSeconds))
+		if justTookDamageHasPositionIn {
+			justTookDamageHasPositionFlag = 1
+			justTookDamageDx, justTookDamageDz = float32(justTookDamageX-x), float32(justTookDamageZ-z)
+		}
 	}
 	if normalize {
 		return rl.Observation{
@@ -970,6 +1027,12 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 				sculkWarningLevelNorm,
 				boolToFloat32(creeperIgnited),
 				boolToFloat32(creeperIgnitedKnown),
+				justTookDamageDx / obsDistanceScale,
+				justTookDamageDz / obsDistanceScale,
+				justTookDamageHasPositionFlag,
+				justTookDamageHostileFlag,
+				justTookDamageAge / wardenHeardAgeCapSeconds,
+				justTookDamageKnownFlag,
 			},
 		}
 	}
@@ -1104,6 +1167,12 @@ func buildObservation(x, y, z float64, yaw, pitch float64, targetX, targetY, tar
 			sculkWarningLevelNorm,
 			boolToFloat32(creeperIgnited),
 			boolToFloat32(creeperIgnitedKnown),
+			justTookDamageDx,
+			justTookDamageDz,
+			justTookDamageHasPositionFlag,
+			justTookDamageHostileFlag,
+			justTookDamageAge,
+			justTookDamageKnownFlag,
 		},
 	}
 }
