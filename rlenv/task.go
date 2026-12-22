@@ -1018,6 +1018,26 @@ type Config struct {
 	// item 3). False (the default) preserves today's behavior exactly.
 	ArriveSneaking bool
 
+	// SubgoalControlled, if true, suppresses the episode-ending side
+	// effect of goto/mine (and mine_buried/mine_far, which share the same
+	// "mined" block - see Environment.Step)/craft/chain_mine's own
+	// completion - the same generalized-suppression shape
+	// Config.CombatSecondary already established for combat
+	// (docs/plans/31-cross-task-mob-reactivity.md Part 2, local to
+	// mc-rsi-trainer, untracked), extended here to the task Kinds
+	// docs/plans/37-hierarchical-rl-task-autonomy.md's meta-controller
+	// needs to be able to complete without ending the whole episode - see
+	// that plan for why: a meta-controller choosing which Kind is active
+	// every few steps needs "this Kind just succeeded" to be survivable,
+	// not terminal, so it can pick the next one instead. Reward still
+	// pays exactly as it does today; only the episode-ending side effect
+	// is suppressed. Callers combine this with ApplyTaskOverride
+	// (below Environment.Reset in environment.go) to actually switch
+	// which Kind's fields are populated mid-episode, since Reset itself
+	// only ever runs once per episode. Default false: every existing
+	// Kind's own one-success-ends-the-episode contract is unaffected.
+	SubgoalControlled bool
+
 	// TaskSelector, if set, is called once per Reset (after any
 	// Config.ResetOrigin teleport, before this episode's target/jitter is
 	// computed) to choose which task(s) are active this specific episode,
@@ -1141,6 +1161,8 @@ type TaskOverride struct {
 	CombatIncludeNeutral bool
 	// CombatSecondary is Config.CombatSecondary for this episode.
 	CombatSecondary bool
+	// SubgoalControlled is Config.SubgoalControlled for this episode.
+	SubgoalControlled bool
 
 	// TrialSpawnerSearchRadius is Config.TrialSpawnerSearchRadius for
 	// this episode.

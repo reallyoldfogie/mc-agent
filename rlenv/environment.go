@@ -735,6 +735,73 @@ func (e *Environment) Reset(ctx context.Context) (rl.Observation, error) {
 	return rl.Observation{}, fmt.Errorf("rlenv: Reset failed after %d attempt(s): %w", resetOuterRetryAttempts, lastErr)
 }
 
+// ApplyTaskOverride copies override's per-episode fields into this
+// Environment's own Config, exactly the mechanics Config.TaskSelector's
+// own doc comment already documents for Reset time (resetAttempt calls
+// this directly for that case) - exported so a Config.SubgoalControlled
+// episode (docs/plans/37-hierarchical-rl-task-autonomy.md, local to
+// mc-rsi-trainer, untracked) can also call it mid-episode, switching
+// which Kind is active without waiting for the next Reset.
+//
+// Deliberately does NOT apply TaskOverride.ResetOrigin/SkipAreaReset/
+// SkipResetJitter - those three only ever make sense as part of an
+// actual Reset (a teleport, an area clone/clear, a jitter draw), never
+// mid-episode; resetAttempt reads them directly off its own local
+// override value instead of through this method, immediately after
+// calling it.
+func (e *Environment) ApplyTaskOverride(override TaskOverride) {
+	e.cfg.GoToTargetDisabled = override.GoToTargetDisabled
+	e.cfg.ArriveSneaking = override.ArriveSneaking
+	e.cfg.TargetOffset = override.TargetOffset
+	e.cfg.MineTargetBlock = override.MineTargetBlock
+	e.cfg.MineSearchRadius = override.MineSearchRadius
+	e.cfg.MineRequiredTool = override.MineRequiredTool
+	e.cfg.MineRequiredToolEnchantments = override.MineRequiredToolEnchantments
+	e.cfg.MineTargetBuried = override.MineTargetBuried
+	e.cfg.MineBuriedExploreDepth = override.MineBuriedExploreDepth
+	e.cfg.MineBuriedExploreRadius = override.MineBuriedExploreRadius
+	e.cfg.UseMineTargetMemory = override.UseMineTargetMemory
+	e.cfg.SleepSearchRadius = override.SleepSearchRadius
+	e.cfg.PortalSearchRadius = override.PortalSearchRadius
+	e.cfg.LightPortalSearchRadius = override.LightPortalSearchRadius
+	e.cfg.UnlockVaultSearchRadius = override.UnlockVaultSearchRadius
+	e.cfg.CraftTargetItem = override.CraftTargetItem
+	e.cfg.CraftSearchRadius = override.CraftSearchRadius
+	e.cfg.SeedAtGoal = override.SeedAtGoal
+	e.cfg.CollectDrops = override.CollectDrops
+	e.cfg.ChainStage = override.ChainStage
+	e.cfg.ChainMineTargetBlock = override.ChainMineTargetBlock
+	e.cfg.EquipTargetItem = override.EquipTargetItem
+	e.cfg.PickupTargetItem = override.PickupTargetItem
+	e.cfg.PickupSearchRadius = override.PickupSearchRadius
+	e.cfg.PickupAnyItem = override.PickupAnyItem
+	e.cfg.PlaceTargetItem = override.PlaceTargetItem
+	e.cfg.PillarUpTargetItem = override.PillarUpTargetItem
+	e.cfg.FlyTargetOffset = override.FlyTargetOffset
+	e.cfg.FlyTargetActive = override.FlyTargetActive
+	e.cfg.FlyArrivalRadius = override.FlyArrivalRadius
+	e.cfg.RideVehicleType = override.RideVehicleType
+	e.cfg.RideSearchRadius = override.RideSearchRadius
+	e.cfg.CombatTargetMobType = override.CombatTargetMobType
+	e.cfg.CombatRadius = override.CombatRadius
+	e.cfg.CombatIncludePlayers = override.CombatIncludePlayers
+	e.cfg.CombatIncludeNeutral = override.CombatIncludeNeutral
+	e.cfg.CombatSecondary = override.CombatSecondary
+	e.cfg.TrialSpawnerSearchRadius = override.TrialSpawnerSearchRadius
+	e.cfg.SeedTrialOmenSeconds = override.SeedTrialOmenSeconds
+	e.cfg.AvoidTargetMobType = override.AvoidTargetMobType
+	e.cfg.AvoidRadius = override.AvoidRadius
+	e.cfg.AvoidSurviveSteps = override.AvoidSurviveSteps
+	e.cfg.CreeperGunpowderActive = override.CreeperGunpowderActive
+	e.cfg.CreeperGunpowderRadius = override.CreeperGunpowderRadius
+	e.cfg.SpearChargeTargetMobType = override.SpearChargeTargetMobType
+	e.cfg.SpearChargeRadius = override.SpearChargeRadius
+	e.cfg.MaceSmashTargetMobType = override.MaceSmashTargetMobType
+	e.cfg.MaceSmashRadius = override.MaceSmashRadius
+	e.cfg.FollowTargetPlayerName = override.FollowTargetPlayerName
+	e.cfg.SubgoalControlled = override.SubgoalControlled
+}
+
 // resetAttempt is Reset's single-attempt body. If Config.ResetOrigin (or
 // this episode's TaskOverride.ResetOrigin - see below) is set, it
 // actually teleports the bot there first (see ResetAgent); otherwise it
@@ -784,55 +851,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 
 	if e.cfg.TaskSelector != nil {
 		override := e.cfg.TaskSelector(episodeIndex, e.rng)
-		e.cfg.GoToTargetDisabled = override.GoToTargetDisabled
-		e.cfg.ArriveSneaking = override.ArriveSneaking
-		e.cfg.TargetOffset = override.TargetOffset
-		e.cfg.MineTargetBlock = override.MineTargetBlock
-		e.cfg.MineSearchRadius = override.MineSearchRadius
-		e.cfg.MineRequiredTool = override.MineRequiredTool
-		e.cfg.MineRequiredToolEnchantments = override.MineRequiredToolEnchantments
-		e.cfg.MineTargetBuried = override.MineTargetBuried
-		e.cfg.MineBuriedExploreDepth = override.MineBuriedExploreDepth
-		e.cfg.MineBuriedExploreRadius = override.MineBuriedExploreRadius
-		e.cfg.UseMineTargetMemory = override.UseMineTargetMemory
-		e.cfg.SleepSearchRadius = override.SleepSearchRadius
-		e.cfg.PortalSearchRadius = override.PortalSearchRadius
-		e.cfg.LightPortalSearchRadius = override.LightPortalSearchRadius
-		e.cfg.UnlockVaultSearchRadius = override.UnlockVaultSearchRadius
-		e.cfg.CraftTargetItem = override.CraftTargetItem
-		e.cfg.CraftSearchRadius = override.CraftSearchRadius
-		e.cfg.SeedAtGoal = override.SeedAtGoal
-		e.cfg.CollectDrops = override.CollectDrops
-		e.cfg.ChainStage = override.ChainStage
-		e.cfg.ChainMineTargetBlock = override.ChainMineTargetBlock
-		e.cfg.EquipTargetItem = override.EquipTargetItem
-		e.cfg.PickupTargetItem = override.PickupTargetItem
-		e.cfg.PickupSearchRadius = override.PickupSearchRadius
-		e.cfg.PickupAnyItem = override.PickupAnyItem
-		e.cfg.PlaceTargetItem = override.PlaceTargetItem
-		e.cfg.PillarUpTargetItem = override.PillarUpTargetItem
-		e.cfg.FlyTargetOffset = override.FlyTargetOffset
-		e.cfg.FlyTargetActive = override.FlyTargetActive
-		e.cfg.FlyArrivalRadius = override.FlyArrivalRadius
-		e.cfg.RideVehicleType = override.RideVehicleType
-		e.cfg.RideSearchRadius = override.RideSearchRadius
-		e.cfg.CombatTargetMobType = override.CombatTargetMobType
-		e.cfg.CombatRadius = override.CombatRadius
-		e.cfg.CombatIncludePlayers = override.CombatIncludePlayers
-		e.cfg.CombatIncludeNeutral = override.CombatIncludeNeutral
-		e.cfg.CombatSecondary = override.CombatSecondary
-		e.cfg.TrialSpawnerSearchRadius = override.TrialSpawnerSearchRadius
-		e.cfg.SeedTrialOmenSeconds = override.SeedTrialOmenSeconds
-		e.cfg.AvoidTargetMobType = override.AvoidTargetMobType
-		e.cfg.AvoidRadius = override.AvoidRadius
-		e.cfg.AvoidSurviveSteps = override.AvoidSurviveSteps
-		e.cfg.CreeperGunpowderActive = override.CreeperGunpowderActive
-		e.cfg.CreeperGunpowderRadius = override.CreeperGunpowderRadius
-		e.cfg.SpearChargeTargetMobType = override.SpearChargeTargetMobType
-		e.cfg.SpearChargeRadius = override.SpearChargeRadius
-		e.cfg.MaceSmashTargetMobType = override.MaceSmashTargetMobType
-		e.cfg.MaceSmashRadius = override.MaceSmashRadius
-		e.cfg.FollowTargetPlayerName = override.FollowTargetPlayerName
+		e.ApplyTaskOverride(override)
 		if override.ResetOrigin != nil {
 			activeResetOrigin = override.ResetOrigin
 		}
@@ -4162,8 +4181,10 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 			}
 		} else {
 			reward += arrivalBonus
-			done = true
-			doneReason = "goto"
+			if !e.cfg.SubgoalControlled {
+				done = true
+				doneReason = "goto"
+			}
 		}
 	}
 	if mined {
@@ -4178,8 +4199,10 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		// comment's own note on this).
 		if !e.chainActive() && (!e.cfg.CollectDrops || collected > 0) {
 			reward += mineRewardBonus
-			done = true
-			doneReason = "mine"
+			if !e.cfg.SubgoalControlled {
+				done = true
+				doneReason = "mine"
+			}
 		}
 		if restorableBlockName(prevMineBlockName) {
 			e.minedBlocks = append(e.minedBlocks, minedBlock{int(prevMineX), int(prevMineY), int(prevMineZ), prevMineBlockName})
@@ -4187,8 +4210,10 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	}
 	if craftedThisStep {
 		reward += craftRewardBonus
-		done = true
-		doneReason = "craft"
+		if !e.cfg.SubgoalControlled {
+			done = true
+			doneReason = "craft"
+		}
 	}
 	if equippedThisStep {
 		reward += equipRewardBonus
@@ -4284,7 +4309,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		doneReason = "macesmash"
 	}
 	reward += chainReward
-	if chainDone {
+	if chainDone && !e.cfg.SubgoalControlled {
 		done = true
 		doneReason = "chain"
 	}
