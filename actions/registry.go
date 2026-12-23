@@ -26,6 +26,8 @@ func RegisterDefaults(reg models.ActionRegistry[models.CommandAgent]) {
 	reg.Register(LineToAndSneak{})
 	reg.Register(StartSneak{})
 	reg.Register(StopSneak{})
+	reg.Register(StartSneakQuiet{})
+	reg.Register(StopSneakQuiet{})
 	reg.Register(FindPath{})
 	reg.Register(TestPath{})
 	reg.Register(Follow{})

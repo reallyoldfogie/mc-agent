@@ -321,23 +321,36 @@ const (
 	// is currently held (docs/plans/PILLAR_JUMP_PLAN.md's Option B).
 	ActionPillarUp
 
-	// ActionStartSneak dispatches "startsneak" (no args) — a standalone
-	// "start sneaking and hold it" command (actions/commands.go's
-	// StartSneak, calling agent.StartSneaking()), distinct from
-	// Config.ArriveSneaking's arrival-only flourish (see ActionGoToTarget's
-	// own case above): this is a per-step strategy choice, not a byproduct
-	// of movement. Always legal — sneaking is a basic player action with
-	// no mount/vehicle/target precondition, the same reasoning
-	// ActionWait/ActionGoToTarget's own always-legal status already uses.
-	// Structurally always available like ActionWait; whether it's ever
-	// rewarding to choose is entirely a function of whatever task composes
-	// it in (e.g. a future avoidance kind), not this action itself.
+	// ActionStartSneak dispatches "startsneakquiet" (no args) — a
+	// standalone "start sneaking and hold it" command (actions/commands.go's
+	// StartSneakQuiet, calling agent.StartSneaking() with no chat
+	// narration), distinct from Config.ArriveSneaking's arrival-only
+	// flourish (see ActionGoToTarget's own case above): this is a per-step
+	// strategy choice, not a byproduct of movement. Always legal — sneaking
+	// is a basic player action with no mount/vehicle/target precondition,
+	// the same reasoning ActionWait/ActionGoToTarget's own always-legal
+	// status already uses. Structurally always available like ActionWait;
+	// whether it's ever rewarding to choose is entirely a function of
+	// whatever task composes it in (e.g. a future avoidance kind), not this
+	// action itself.
+	//
+	// Dispatches the quiet variant, not the chat-narrating StartSneak, for
+	// the same reason ActionGoToTarget dispatches movetoquiet instead of
+	// moveto: found live, mc-rsi-trainer, 2026-12-23 - with nothing to gate
+	// how often this always-legal action can be re-chosen (no StepTimeout-
+	// style wait the way movement has), an exploring/undertrained policy
+	// oscillating between this and ActionStopSneak chat-spammed "Started
+	// sneaking"/"Stopped sneaking" over 20,000 times in 25 minutes for one
+	// bot, 10+ in a single second - the same server chat-rate-limit kick
+	// risk movetoquiet already exists to prevent, just missed here until
+	// now.
 	ActionStartSneak
-	// ActionStopSneak dispatches "stopsneak" (no args) — the existing,
-	// already-registered StopSneak command (actions/commands.go), now
-	// reachable as a per-step RL action rather than only a chat command or
-	// MoveToAndSneak's own implicit follow-up. Always legal, mirroring
-	// ActionStartSneak's own reasoning.
+	// ActionStopSneak dispatches "stopsneakquiet" (no args) — the
+	// quiet-variant counterpart of the existing, already-registered
+	// StopSneak command (actions/commands.go), now reachable as a per-step
+	// RL action rather than only a chat command or MoveToAndSneak's own
+	// implicit follow-up. Always legal, and dispatches quiet for the same
+	// reason ActionStartSneak does - see that case's own doc comment.
 	ActionStopSneak
 
 	// ActionUseVault dispatches "useVault <x> <y> <z>" at Environment's
@@ -476,8 +489,8 @@ const (
 	pillarUpActionName                = "pillarup"
 	useVaultActionName                = "usevault"
 	throwSnowballAtActionName         = "throwsnowballat"
-	startSneakActionName              = "startsneak"
-	stopSneakActionName               = "stopsneak"
+	startSneakActionName              = "startsneakquiet"
+	stopSneakActionName               = "stopsneakquiet"
 )
 
 // actionDispatch describes what Step should send through the

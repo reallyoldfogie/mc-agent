@@ -427,6 +427,39 @@ func (StopSneak) Execute(ctx context.Context, agent models.CommandAgent, _ []str
 	return models.Done(nil), nil
 }
 
+// StartSneakQuiet is StartSneak without the chat narration — mirrors
+// MoveToQuiet's own relationship to MoveTo exactly, for the same reason:
+// rlenv's ActionStartSneak (always legal - actionLegal's blanket case,
+// rlenv/action.go) can be re-dispatched every single Step with no
+// movement-style cost to gate it the way StepTimeout gates goto, so an
+// exploring/undertrained policy oscillating between ActionStartSneak and
+// ActionStopSneak chat-spams "Started sneaking"/"Stopped sneaking" far
+// faster than a human ever would - found live, mc-rsi-trainer, 2026-12-23:
+// one bot sent over 20,000 of these lines in 25 minutes, 10+ in a single
+// second, the exact chat-rate-limit server-kick risk MoveToQuiet already
+// exists to prevent for movement, just missed here. rlenv dispatches this,
+// not StartSneak, for the same reason it dispatches movetoquiet instead of
+// moveto.
+type StartSneakQuiet struct{}
+
+func (StartSneakQuiet) Name() string  { return "startsneakquiet" }
+func (StartSneakQuiet) Usage() string { return "startSneakQuiet" }
+func (StartSneakQuiet) Execute(ctx context.Context, agent models.CommandAgent, _ []string) (models.Completion, error) {
+	agent.SetStandingSneak(true)
+	return models.Done(agent.StartSneaking()), nil
+}
+
+// StopSneakQuiet is StopSneak without the chat narration — see
+// StartSneakQuiet's own doc comment for why this exists at all.
+type StopSneakQuiet struct{}
+
+func (StopSneakQuiet) Name() string  { return "stopsneakquiet" }
+func (StopSneakQuiet) Usage() string { return "stopSneakQuiet" }
+func (StopSneakQuiet) Execute(ctx context.Context, agent models.CommandAgent, _ []string) (models.Completion, error) {
+	agent.SetStandingSneak(false)
+	return models.Done(agent.StopSneaking()), nil
+}
+
 type FindPath struct{}
 
 func (FindPath) Name() string  { return "findpath" }
