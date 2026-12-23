@@ -137,6 +137,43 @@ const (
 	// success/failure pair. The episode ends immediately on this event,
 	// same as every other task bonus/penalty here.
 	avoidSurvivalBonus float32 = 10.0
+	// sneakWhileThreatenedBonus is added every step Environment.Step finds
+	// IsSneaking() true while this episode's avoid-task Φ (avoidPhi,
+	// below) is still less than 1 - i.e. genuinely still inside the
+	// mob-type-specific danger zone avoidFailurePenalty/avoidSurvivalBonus
+	// already judge survival against, not just "sneaking at some point
+	// during an avoid episode." A small continuous trickle, not a one-shot
+	// bonus like every other constant in this block: sized well under
+	// digProgressBonus/depthProgressBonus (the next-smallest per-step
+	// terms in this file) so holding the stance for a while adds up to
+	// something noticeable without ever coming close to outweighing
+	// avoidFailurePenalty/avoidSurvivalBonus's own, much larger, say on
+	// the actual outcome. Exists because vanilla's own hostile-mob AI
+	// genuinely has a reduced detection range against a sneaking player -
+	// without this, sneaking had no reward signal anywhere even in the
+	// one task where it's actually useful, so nothing ever taught the
+	// policy to prefer it over any other always-legal, zero-cost action
+	// (see sneakThrashPenalty below for the other half of that fix).
+	sneakWhileThreatenedBonus float32 = 0.05
+	// sneakThrashPenalty is subtracted every time IsSneaking() actually
+	// changes value (Environment.Step's own prevSneaking comparison, not
+	// merely a dispatch of ActionStartSneak/ActionStopSneak - a redundant
+	// one that doesn't flip the real state costs nothing) within
+	// sneakToggleCooldownSteps Steps of the previous such change -
+	// unlike every other constant in this file, ungated by task: found
+	// live, mc-rsi-trainer, 2026-12-23, these two always-legal, until-now
+	// reward-free actions being dispatched 10+ times/second, roughly
+	// uniformly across every curriculum task (no task-specific trigger
+	// identified), with nothing in training to teach the policy to stop.
+	// Sized small enough, same reasoning as sneakWhileThreatenedBonus's
+	// own magnitude, that an occasional genuine back-to-back cycle (e.g.
+	// a brief threat appearing and leaving quickly) costs only a little,
+	// while many steps of rapid thrashing accumulate a real, consistent
+	// cost - deliberately not a one-shot penalty, since a single flat
+	// penalty regardless of how long the thrashing continues would give
+	// the policy no reason to stop once it had already paid it once per
+	// episode.
+	sneakThrashPenalty float32 = -0.1
 	// placeRewardBonus is added once, the step Config.PlaceTargetItem's
 	// held inventory count is observed to decrease (placing consumes one
 	// unit) during a standalone (non-chain) placement episode — same

@@ -76,6 +76,22 @@ type Environment struct {
 	// not a separate one.
 	consecutiveStepTimeouts int
 
+	// stepsSinceSneakToggle counts consecutive Steps since IsSneaking()
+	// last actually changed value (not since ActionStartSneak/
+	// ActionStopSneak was merely dispatched - a redundant dispatch that
+	// doesn't flip the real state, e.g. StartSneak while already sneaking,
+	// costs nothing here, matching movementPacketSender.StartSneaking's
+	// own no-op guard for the identical case). Compared against
+	// sneakToggleCooldownSteps to apply sneakThrashPenalty - see that
+	// constant's own doc comment for why: found live, mc-rsi-trainer,
+	// 2026-12-23, these two always-legal, reward-free actions being
+	// dispatched 10+ times/second with nothing to teach the policy to
+	// stop. Reset to a value >= sneakToggleCooldownSteps at Reset so an
+	// episode's very first toggle is never penalized for "being too soon
+	// after" a toggle that happened in a previous episode (or never
+	// happened at all).
+	stepsSinceSneakToggle int
+
 	// arrived is whether this episode's goto target has been reached yet;
 	// only consulted when arrival doesn't end the episode (see
 	// compositeGotoTask).
@@ -928,6 +944,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 
 	e.stepsWithoutObservationChange = 0
 	e.consecutiveStepTimeouts = 0
+	e.stepsSinceSneakToggle = sneakToggleCooldownSteps
 	e.arrived = false
 	e.mineKnownX, e.mineKnownY, e.mineKnownZ, e.mineEverSeen = 0, 0, 0, false
 	e.mineKnownFromMemory = false
@@ -3448,6 +3465,20 @@ func (e *Environment) refreshDimension() {
 	e.dimensionTypeID, e.dimensionName, e.dimensionInitialized = typeID, name, initialized
 }
 
+// sneakToggleCooldownSteps is how many consecutive Steps must pass after
+// IsSneaking() actually changes value before another real change is "not
+// too soon" to avoid sneakThrashPenalty (reward.go). Steps, not wall-clock
+// time, deliberately: unlike movement, a sneak dispatch resolves
+// essentially instantly (no StepTimeout wait - actions/commands.go's
+// StartSneakQuiet/StopSneakQuiet), so nothing else gates how fast
+// consecutive Steps can fire, and the policy reasons in Steps regardless
+// of how much or little wall-clock time any given one takes. 4 is short
+// enough that one legitimate on/off cycle for a real, brief threat
+// encounter clears it easily, long enough to catch the back-to-back
+// ping-pong found live, mc-rsi-trainer, 2026-12-23 (10+ toggles/second -
+// every one of those was well under 4 Steps apart from the last).
+const sneakToggleCooldownSteps = 4
+
 // Step implements rl.Environment.
 //
 // Movement completion, resolved via models.Completion: actions.MoveToQuiet.Execute
@@ -3573,6 +3604,12 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	// e.followed mirrors prevMounted's own reasoning above, for the
 	// follow task.
 	prevFollowed := e.followed
+	// prevSneaking backs sneakThrashPenalty's own before/after comparison
+	// (reward.go) - mirrors prevMounted/prevFollowed's own reasoning
+	// exactly, just read live from the agent each time (like
+	// e.agent.IsSneaking() everywhere else) rather than cached on
+	// Environment, since nothing else needs it between Steps.
+	prevSneaking := e.agent.IsSneaking()
 	// prevCombatEntityID/prevCombatVisible mirror prevMounted's own
 	// reasoning above, for the combat task — captured before dispatch so
 	// Step's post-dispatch check asks "did THIS entity die," not
@@ -4464,6 +4501,23 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		avoidPhiNow := avoidPhi(avoidDistance, avoidProfile.SafeRadius)
 		reward += avoidPhiNow - e.prevAvoidPhi
 		e.prevAvoidPhi = avoidPhiNow
+		// sneakWhileThreatenedBonus: real Minecraft hostile mobs get a
+		// reduced detection range against a sneaking, non-sprinting
+		// player (the same mechanic avoidProfiles' own VisibilityGated/
+		// SafeRadius tuning is already grounded in) - reward actually
+		// using it while still inside this episode's own danger zone
+		// (avoidPhiNow < 1, the same "not yet safe" condition the Φ
+		// shaping term above already uses), so sneaking has a real,
+		// grounded reason to be chosen here instead of being reward-
+		// inconsequential everywhere the way it was before this and
+		// sneakThrashPenalty (below) existed. Gated to the avoid task
+		// specifically, not every task generally - sneaking has no
+		// equivalent real benefit to reward anywhere else, and rewarding
+		// it unconditionally would just recreate the original "free
+		// action" problem with the opposite sign.
+		if avoidPhiNow < 1 && e.agent.IsSneaking() {
+			reward += sneakWhileThreatenedBonus
+		}
 		// avoidFailureThisStep is approximated via health-delta cross-
 		// referenced with proximity, not literal attacker-ID attribution -
 		// rlenv has no damage-source plumbing at all today (combat's own
@@ -4508,6 +4562,23 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 				doneReason = "avoid_success"
 			}
 		}
+	}
+	// sneakThrashPenalty: see stepsSinceSneakToggle's own doc comment for
+	// why this counts Steps, not wall-clock time, and
+	// sneakToggleCooldownSteps for the threshold it's compared against.
+	// Deliberately ungated by task, unlike sneakWhileThreatenedBonus
+	// above - found live, mc-rsi-trainer, 2026-12-23, the rapid
+	// ActionStartSneak/ActionStopSneak oscillation this exists to
+	// discourage was roughly uniform across every curriculum task (within
+	// ~1.5-1.7x), not concentrated in any one of them, so the penalty
+	// needs to reach the policy regardless of which task is active.
+	if sneakingNow := e.agent.IsSneaking(); sneakingNow != prevSneaking {
+		if e.stepsSinceSneakToggle < sneakToggleCooldownSteps {
+			reward += sneakThrashPenalty
+		}
+		e.stepsSinceSneakToggle = 0
+	} else {
+		e.stepsSinceSneakToggle++
 	}
 	if err := e.refreshCreeperTarget(ctx); err != nil {
 		return rl.StepResult{}, err
