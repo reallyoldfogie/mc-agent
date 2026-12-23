@@ -577,6 +577,42 @@ func TestResetLiftsTheBotClearBeforeCloningOntoItsOwnStandingSpot(t *testing.T) 
 	}
 }
 
+// TestResetSkipsTheSafetyLiftWhenTheBotIsAlreadyClearOfTheCloneDestination
+// is the regression test for cloneAreaLiftSkipMargin: found live,
+// mc-rsi-trainer, 2026-12-23, a multiplayer.disconnect.flying kick landed
+// 70ms after exactly this lift's own clientbound teleport packet - the
+// lift is often a large vertical RCON /tp, and firing it unconditionally
+// even when the bot is nowhere near the clone destination (e.g. it ended
+// its previous episode well above ground, not buried) is needless extra
+// exposure to that kick risk for no suffocation-safety benefit.
+func TestResetSkipsTheSafetyLiftWhenTheBotIsAlreadyClearOfTheCloneDestination(t *testing.T) {
+	// Started well above the clone destination's own top (sy+height =
+	// -60+4 = -56, plus cloneAreaLiftSkipMargin's own +2 = -54) - already
+	// clear, so cloneArea must not lift it at all.
+	agent := newFakeAgent(10, 0, 5)
+	origin := [3]float64{10, -60, 5}
+	template := [3]float64{0, -60, 5000}
+	cfg := testConfig()
+	cfg.ResetOrigin = &origin
+	cfg.CloneAreaFrom = &template
+	cfg.CloneAreaRadius = 3
+	cfg.CloneAreaDepth = 3
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	if len(agent.clonedAreas) == 0 {
+		t.Fatal("clonedAreas is empty, want the paste to still run even though the lift was skipped")
+	}
+	if len(agent.teleportCalls) != 1 {
+		t.Fatalf("teleportCalls = %v, want exactly 1 (only the real origin teleport - no lift needed)", agent.teleportCalls)
+	}
+	if final := agent.teleportCalls[0]; final.x != 10 || final.y != -60 || final.z != 5 {
+		t.Fatalf("teleport = %+v, want the configured origin (10,-60,5) unchanged", final)
+	}
+}
+
 // TestResetSkipsClonePasteWhenTheSafetyLiftFailsToConfirm is the
 // regression test for the gap in the fix above: found live, 2026-11-30,
 // the pre-clone lift's own TeleportTo call failed with "position never

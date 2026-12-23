@@ -5025,6 +5025,25 @@ const defaultCloneAreaDepth = 3
 // which PillarUp-style single-block drops never risk here either).
 const cloneAreaLiftClearance = 5
 
+// cloneAreaLiftSkipMargin is how far above the clone destination's own
+// top (sy+height) the bot's current position must already be before
+// cloneArea's pre-paste lift (below) is skipped entirely, rather than
+// always firing unconditionally regardless of where the bot already is.
+// A small positive margin, not zero, for the same tracked-position-can-
+// lag-reality reason cloneAreaLiftClearance itself exists - this only
+// has to rule out "obviously already well clear," not provide the
+// lift's own full safety margin. Found live, mc-rsi-trainer, 2026-12-23:
+// a multiplayer.disconnect.flying kick landed 70ms after exactly this
+// lift's own clientbound teleport packet for one bot - the lift is a
+// large, often 50+ block vertical RCON /tp (e.g. straight up from a
+// mine_buried dig at negative Y to this fixed, template-anchored safeY),
+// and skipping it whenever the bot is already clear of the destination
+// column can only reduce how often that kind of teleport fires, never
+// weaken the suffocation protection it exists for - a bot already above
+// sy+height isn't in the incoming /clone's way regardless of whether it
+// gets lifted further still.
+const cloneAreaLiftSkipMargin = 2
+
 // vanillaCloneBlockLimit is vanilla's own /clone command cap - the same
 // 32,768-block ceiling CloneArea's own doc comment already documents for a
 // single call. A radius big enough to need this (mc-rsi-trainer,
@@ -5167,10 +5186,18 @@ func (e *Environment) cloneArea(ctx context.Context, resetOrigin *[3]float64) {
 			log.Printf("rlenv: skipping clone onto (%d,%d,%d) this attempt - bot position unknown, can't confirm the pre-paste lift", dx, sy, dz)
 			return
 		}
-		safeY := float64(sy + height + cloneAreaLiftClearance)
-		if err := resetAgent.TeleportTo(ctx, pos.X, safeY, pos.Z); err != nil {
-			log.Printf("rlenv: skipping clone onto (%d,%d,%d) this attempt - lifting clear first failed: %v", dx, sy, dz, err)
-			return
+		// Only actually lift if the bot isn't already clear of the
+		// destination column - see cloneAreaLiftSkipMargin's own doc
+		// comment for why this check exists at all. The paste loop
+		// below still always runs either way: skipping the lift only
+		// skips the (sometimes unnecessary) teleport, never the
+		// terrain restore it was protecting.
+		if pos.Y <= float64(sy+height+cloneAreaLiftSkipMargin) {
+			safeY := float64(sy + height + cloneAreaLiftClearance)
+			if err := resetAgent.TeleportTo(ctx, pos.X, safeY, pos.Z); err != nil {
+				log.Printf("rlenv: skipping clone onto (%d,%d,%d) this attempt - lifting clear first failed: %v", dx, sy, dz, err)
+				return
+			}
 		}
 	}
 
