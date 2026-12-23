@@ -613,6 +613,43 @@ func TestResetSkipsTheSafetyLiftWhenTheBotIsAlreadyClearOfTheCloneDestination(t 
 	}
 }
 
+// TestResetSkipsTheSafetyLiftWhenTheBotIsAlreadyDeepBelowTheCloneDestination
+// is TestResetSkipsTheSafetyLiftWhenTheBotIsAlreadyClearOfTheCloneDestination's
+// own mirror image on the other side of the destination column - the common
+// case for a mining-heavy curriculum (mine_buried/mine_far/chain_mine
+// routinely end an episode far below the clone's own fixed depth, not
+// just a little below it), found missing live, mc-rsi-trainer,
+// 2026-12-23: checking only the top of the column left the lift firing
+// on nearly every Reset regardless, since this is the case that actually
+// dominates in practice.
+func TestResetSkipsTheSafetyLiftWhenTheBotIsAlreadyDeepBelowTheCloneDestination(t *testing.T) {
+	// Started well below the clone destination's own bottom (sy-depth =
+	// -60-3 = -63, minus cloneAreaLiftSkipMargin's own -2 = -65) - already
+	// clear on the other side, so cloneArea must not lift it at all.
+	agent := newFakeAgent(10, -100, 5)
+	origin := [3]float64{10, -60, 5}
+	template := [3]float64{0, -60, 5000}
+	cfg := testConfig()
+	cfg.ResetOrigin = &origin
+	cfg.CloneAreaFrom = &template
+	cfg.CloneAreaRadius = 3
+	cfg.CloneAreaDepth = 3
+	env := newTestEnvironment(t, agent, cfg)
+	if _, err := env.Reset(context.Background()); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+
+	if len(agent.clonedAreas) == 0 {
+		t.Fatal("clonedAreas is empty, want the paste to still run even though the lift was skipped")
+	}
+	if len(agent.teleportCalls) != 1 {
+		t.Fatalf("teleportCalls = %v, want exactly 1 (only the real origin teleport - no lift needed)", agent.teleportCalls)
+	}
+	if final := agent.teleportCalls[0]; final.x != 10 || final.y != -60 || final.z != 5 {
+		t.Fatalf("teleport = %+v, want the configured origin (10,-60,5) unchanged", final)
+	}
+}
+
 // TestResetSkipsClonePasteWhenTheSafetyLiftFailsToConfirm is the
 // regression test for the gap in the fix above: found live, 2026-11-30,
 // the pre-clone lift's own TeleportTo call failed with "position never
