@@ -1063,16 +1063,35 @@ func (e *Environment) observeNow(ctx context.Context, x, y, z, yaw, pitch, goalX
 	return e.appendInventoryObservation(obs)
 }
 
-// appendInventoryObservation extends buildObservation's base features
-// with the inventory block (indices InventoryFlagIndex onward).
+// appendInventoryObservation completes buildObservation's frozen head
+// (indices 0-134) with the inventory block and the tail - the full
+// observation layout documented on observationSize.
 func (e *Environment) appendInventoryObservation(obs rl.Observation) rl.Observation {
+	if len(obs.Values) != InventoryFlagIndex {
+		// A feature was added to (or removed from) the frozen head; it
+		// belongs in tailObservation instead (see observationSize).
+		panic(fmt.Sprintf("rlenv: observation head has %d features, want exactly %d - add new features to the tail", len(obs.Values), InventoryFlagIndex))
+	}
 	values := make([]float32, observationSize)
 	copy(values, obs.Values)
 	if encoder, ok := e.agent.(InventoryObservationAgent); ok {
-		encoder.EncodeInventoryObservation(values[InventoryFlagIndex:])
+		encoder.EncodeInventoryObservation(values[InventoryFlagIndex:TailObservationIndex])
 	}
+	tail := e.tailObservation()
+	if len(tail) != tailObservationSize {
+		panic(fmt.Sprintf("rlenv: tail observation has %d features, want %d", len(tail), tailObservationSize))
+	}
+	copy(values[TailObservationIndex:], tail)
 	obs.Values = values
 	return obs
+}
+
+// tailObservation returns the features added after the M7 inventory
+// block, in index order from TailObservationIndex - exactly
+// tailObservationSize of them. Empty until the first such feature: add it
+// here (and bump tailObservationSize), never to buildObservation's head.
+func (e *Environment) tailObservation() []float32 {
+	return nil
 }
 
 // resolveGoToTarget computes the goto target for the active task (e.cfg's

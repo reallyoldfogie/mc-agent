@@ -18,7 +18,10 @@ type inventoryFakeAgent struct {
 
 func (a *inventoryFakeAgent) EncodeInventoryObservation(dst []float32) {
 	a.calls++
-	for i := range dst[:inventoryobs.ObservationSize] {
+	if len(dst) != inventoryobs.ObservationSize {
+		panic("the inventory block must get exactly its own slice")
+	}
+	for i := range dst {
 		dst[i] = 0.5
 	}
 }
@@ -56,5 +59,36 @@ func TestInventoryObservationLayoutMatchesObservation(t *testing.T) {
 	env := newTestEnvironment(t, newFakeAgent(0, 0, 0), testConfig())
 	if err := rlenv.InventoryObservationLayout().Validate(env.ObservationSize()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestObservationLayoutIsAppendOnly pins the regions trained checkpoints
+// depend on: the frozen 135-feature head, the inventory block at 135, and
+// the tail after it. Changing any of these numbers breaks every
+// checkpoint; a new feature grows only the tail (see observationSize).
+func TestObservationLayoutIsAppendOnly(t *testing.T) {
+	if rlenv.InventoryFlagIndex != 135 {
+		t.Fatalf("InventoryFlagIndex = %d; it is pinned at 135 - add new features to the tail instead", rlenv.InventoryFlagIndex)
+	}
+	if rlenv.TailObservationIndex != 3496 {
+		t.Fatalf("TailObservationIndex = %d, want 3496 (135 + the 3,361-feature inventory block)", rlenv.TailObservationIndex)
+	}
+	layout := rlenv.InventoryObservationLayout()
+	if got := layout.SlotBlocks[0].Offset; got != rlenv.InventoryFlagIndex+1 {
+		t.Fatalf("inventory slot records start at %d, want %d", got, rlenv.InventoryFlagIndex+1)
+	}
+	env, err := rlenv.New(newFakeAgent(0, 0, 0), actions.NewRegistry(), testConfig())
+	if err != nil {
+		t.Fatalf("rlenv.New: %v", err)
+	}
+	if env.ObservationSize() < rlenv.TailObservationIndex {
+		t.Fatalf("ObservationSize() = %d, shorter than the head + inventory block", env.ObservationSize())
+	}
+	obs, err := env.Reset(context.Background())
+	if err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if len(obs.Values) != env.ObservationSize() {
+		t.Fatalf("observation has %d values, ObservationSize() = %d", len(obs.Values), env.ObservationSize())
 	}
 }

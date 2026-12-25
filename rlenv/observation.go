@@ -733,15 +733,37 @@ import (
 // pre-normalized to [-1, 1] whatever NormalizeObservation says. A model
 // consumes it through cRL-go's learned slot encoder
 // (InventoryObservationLayout), not as 3,361 raw trunk inputs.
-const observationSize = baseObservationSize + inventoryobs.ObservationSize
+//
+// The layout is append-only from here on, because trained checkpoints
+// bake it in: the first layer's weights are per index, and the slot
+// encoder reads the inventory block at a fixed offset.
+//   - Indices 0-134 (buildObservation, the "head") are frozen. Never add
+//     a feature there.
+//   - The inventory block stays at InventoryFlagIndex (135) for good.
+//   - Every feature added after M7 goes in the tail
+//     (Environment.tailObservation), starting at TailObservationIndex
+//     (3496), each new one after the last. A checkpoint resumed across
+//     such a change is widened with zero weights for the new features
+//     (cRL-go's ExpandParamsAt), so it behaves exactly as before until
+//     it learns to use them.
+const observationSize = TailObservationIndex + tailObservationSize
 
-// baseObservationSize is the length of the non-inventory part
-// buildObservation produces (indices 0-134).
+// baseObservationSize is the length of the frozen head buildObservation
+// produces (indices 0-134).
 const baseObservationSize = 135
 
 // InventoryFlagIndex is the observation index of the inventoryKnown flag;
-// the slot records follow it.
-const InventoryFlagIndex = baseObservationSize
+// the slot records follow it. Pinned: see observationSize.
+const InventoryFlagIndex = 135
+
+// TailObservationIndex is the first index after the inventory block,
+// where features added after M7 start.
+const TailObservationIndex = InventoryFlagIndex + inventoryobs.ObservationSize
+
+// tailObservationSize is the number of features after the inventory
+// block (Environment.tailObservation). Grow it - never the head - when
+// adding a feature.
+const tailObservationSize = 0
 
 // InventoryObservationLayout describes the inventory block for cRL-go's
 // slot encoder (actorcritic.InputLayout). Trainers pass it to
