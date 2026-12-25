@@ -192,6 +192,18 @@ type chainState struct {
 	// episode (plausible — the seeded tree deliberately leaves a spare
 	// log/materials margin) from re-paying chainMilestoneBonus.
 	craftedGoal bool
+	// minedBuried latches ChainMine's final milestone. Outside
+	// Config.SubgoalControlled it never matters (that milestone ends the
+	// episode, and Reset zeroes chainState). Under subgoal control the
+	// episode keeps going, so without a latch every further buried block
+	// mined would re-pay chainCompletionBonus and re-signal completion.
+	// Unlike the other flags, which persist for the whole outer episode
+	// (each milestone pays once per episode, so a later chain activation
+	// picks up where an earlier one left off), this one is cleared per
+	// subgoal activation by Environment.BeginSubgoalActivation: a new
+	// activation's goal is to mine another buried block, which is genuine
+	// new work, not a farmable re-derivation from held inventory.
+	minedBuried bool
 }
 
 // advance folds the inventory and table state after a step into the state
@@ -212,7 +224,7 @@ func (s *chainState) advance(stage int, inv chainInventory, tablePlaced, goalCra
 		{inv.tables > 0 || tablePlaced, &s.gotTable},
 		{tablePlaced, &s.placed},
 		{goalCrafted, &s.craftedGoal},
-		{minedBuried, new(bool)}, // the buried block has no persistent flag: it always ends the episode (ChainMine is always terminal)
+		{minedBuried, &s.minedBuried},
 	}
 	end := map[int]int{ChainGather: 0, ChainTable: 2, ChainPlace: 3, ChainUse: 4, ChainMine: 5}[stage]
 	for i, m := range ms {

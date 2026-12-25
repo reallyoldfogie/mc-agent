@@ -215,3 +215,27 @@ func TestChainMineStageMakesCraftingIntermediateAndMiningTerminal(t *testing.T) 
 		t.Fatalf("mining the buried block: reward=%v done=%v, want the completion bonus and done", r, done)
 	}
 }
+
+// TestChainStateFinalLatchIsPerActivation covers the plan 37 addendum's
+// M5: ChainMine's final milestone pays once until minedBuried is cleared
+// (BeginSubgoalActivation does that), while the earlier milestones'
+// flags persist for the whole episode and never re-pay.
+func TestChainStateFinalLatchIsPerActivation(t *testing.T) {
+	var s chainState
+	inv := chainInventory{logs: 1, planks: 4, tables: 1}
+	if r, _ := s.advance(ChainMine, inv, true, true, false); r <= 0 {
+		t.Fatalf("first advance paid %v, want the milestone bonuses", r)
+	}
+	r, done := s.advance(ChainMine, inv, true, true, true)
+	if !done || r != chainCompletionBonus {
+		t.Fatalf("first buried mine: reward %v done %v, want %v true", r, done, chainCompletionBonus)
+	}
+	if r, done := s.advance(ChainMine, inv, true, true, true); done || r != 0 {
+		t.Fatalf("second buried mine in the same activation: reward %v done %v, want 0 false (latched)", r, done)
+	}
+	s.minedBuried = false // a new activation
+	r, done = s.advance(ChainMine, inv, true, true, true)
+	if !done || r != chainCompletionBonus {
+		t.Fatalf("buried mine after a new activation: reward %v done %v, want only %v true (earlier milestones must not re-pay)", r, done, chainCompletionBonus)
+	}
+}

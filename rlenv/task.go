@@ -1031,12 +1031,30 @@ type Config struct {
 	// every few steps needs "this Kind just succeeded" to be survivable,
 	// not terminal, so it can pick the next one instead. Reward still
 	// pays exactly as it does today; only the episode-ending side effect
-	// is suppressed. Callers combine this with ApplyTaskOverride
-	// (below Environment.Reset in environment.go) to actually switch
-	// which Kind's fields are populated mid-episode, since Reset itself
-	// only ever runs once per episode. Default false: every existing
+	// is suppressed; the success is reported through
+	// Environment.SubgoalTermination instead, once per activation.
+	// Callers start each new activation mid-episode with
+	// Environment.BeginSubgoalActivation (subgoal_activation.go), which
+	// applies the task and sets up its target and state, since Reset
+	// itself only ever runs once per episode. Default false: every existing
 	// Kind's own one-success-ends-the-episode contract is unaffected.
 	SubgoalControlled bool
+
+	// SubgoalSeedSelector, if set, is called once per Reset (after
+	// TaskSelector, with the same episode index and rng) and returns one
+	// TaskOverride per task a subgoal meta-controller might activate
+	// mid-episode. For each one that seeds world features at its goal
+	// (SeedAtGoal on a composite goto task - e.g. chain_mine's tree), Reset
+	// resolves a goto target for it from the reset position and seeds it
+	// there, whatever task TaskSelector drew as the base task. A later
+	// Environment.BeginSubgoalActivation for a matching task (same
+	// ChainStage/MineTargetBlock/ChainMineTargetBlock/CraftTargetItem) then
+	// targets those features instead of drawing a fresh target with
+	// nothing there. A task matching the base task is skipped (the base
+	// task's own seeding already covers it). docs/plans/
+	// 37-hierarchical-rl-task-autonomy.md (mc-rsi-trainer, untracked),
+	// addendum change M4. Nil (the default) seeds nothing extra.
+	SubgoalSeedSelector func(episode int, rng *rand.Rand) []TaskOverride
 
 	// TaskSelector, if set, is called once per Reset (after any
 	// Config.ResetOrigin teleport, before this episode's target/jitter is

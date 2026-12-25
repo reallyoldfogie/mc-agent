@@ -48,6 +48,14 @@ type Environment struct {
 	// only observation/reward/done. Callers such as the trainer can use this
 	// diagnostic without changing cRL-go's interface.
 	lastDoneReason string
+	// lastSubgoalTermination is the reason the active subgoal terminated on
+	// the most recent Step ("" if it didn't) - see SubgoalTermination.
+	lastSubgoalTermination string
+	// subgoalSeeds records where Reset seeded each Config.SubgoalSeedSelector
+	// task's world features this episode (plus the base task's own, when it
+	// seeds at its goal), keyed by subgoalSeedKey, so BeginSubgoalActivation
+	// can point a mid-episode activation at them.
+	subgoalSeeds []subgoalSeed
 
 	// minedBlocks are the blocks this environment's mined-target detection
 	// has seen broken since the last Reset, restored at the start of the
@@ -729,6 +737,7 @@ func (e *Environment) ActionSpace() int { return NumActions }
 // pure waste.
 func (e *Environment) Reset(ctx context.Context) (rl.Observation, error) {
 	e.lastDoneReason = ""
+	e.lastSubgoalTermination = ""
 	// episodeIndex is captured once, before any retrying, and passed
 	// explicitly to every resetAttempt call below rather than letting it
 	// read e.episode itself - this is what keeps TaskSelector's "0 for the
@@ -945,22 +954,11 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	e.stepsWithoutObservationChange = 0
 	e.consecutiveStepTimeouts = 0
 	e.stepsSinceSneakToggle = sneakToggleCooldownSteps
-	e.arrived = false
-	e.mineKnownX, e.mineKnownY, e.mineKnownZ, e.mineEverSeen = 0, 0, 0, false
-	e.mineKnownFromMemory = false
-	e.mineKnownMemoryRejected = nil
-	e.mineRememberedDirectUnreachable = nil
-	e.mineRememberedCandidateExists = false
-	e.mineTargetNameInUse = ""
 	// x/y/z here already reflect any ResetOrigin teleport/groundSnap above
 	// (nothing moves the bot again before this episode's first
 	// observation) - this episode's mine-search anchor, see
 	// exploredQuadrants' own doc comment.
-	e.mineSearchAnchorX, e.mineSearchAnchorY, e.mineSearchAnchorZ = x, y, z
-	e.exploredQuadrants = [4]bool{}
-	e.buriedDepthBonusPaid = 0
-	e.mineBuriedExists = false
-	e.prevBlocksMinedCount = e.currentBlocksMinedCount()
+	e.resetActivationState(x, y, z)
 
 	// Must run after the TaskSelector override above (MineTargetBuried/
 	// MineTargetBlock/ChainStage for this episode aren't final until
@@ -970,6 +968,107 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	// comments for what this does and why.
 	e.applyMemoryReset(models.V3{X: e.mineSearchAnchorX, Y: e.mineSearchAnchorY, Z: e.mineSearchAnchorZ})
 
+	tx, ty, tz, err := e.resolveGoToTarget(ctx, x, y, z)
+	if err != nil {
+		return rl.Observation{}, err
+	}
+	e.targetX, e.targetY, e.targetZ = tx, ty, tz
+
+	resetGoalX, resetGoalY, resetGoalZ := e.currentGoToTarget()
+	e.prevDistance = distance3(x, y, z, resetGoalX, resetGoalY, resetGoalZ)
+	e.prevGoToTargetX, e.prevGoToTargetY, e.prevGoToTargetZ = resetGoalX, resetGoalY, resetGoalZ
+
+	e.resolveFlyTarget(x, y, z)
+
+	e.episodeStarted = true
+
+	health, food, saturation, healthKnown := e.agent.Health()
+	e.prevHealth, e.prevHealthKnown = health, healthKnown
+
+	// Config.SubgoalSeedSelector's world features go in before the base
+	// task's own Seeder, because seedChain clears the inventory - running
+	// it after the Seeder would wipe whatever the Seeder handed the bot.
+	e.subgoalSeeds = nil
+	if err := e.seedSubgoals(ctx, episodeIndex, x, y, z); err != nil {
+		return rl.Observation{}, err
+	}
+
+	if e.cfg.Seeder != nil {
+		seedAgent, ok := e.agent.(SeedAgent)
+		if !ok {
+			return rl.Observation{}, errSeederRequiresSeedAgent
+		}
+		// A composite "go there, then mine/craft" episode's mine block or
+		// crafting table belongs near the goto target, out of sight of the
+		// start - the seeder's near-the-bot placement would defeat the task.
+		seedCfg := e.cfg
+		if e.seedAtGoal() {
+			seedCfg.MineTargetBlock, seedCfg.CraftTargetItem = "", ""
+		}
+		if err := e.cfg.Seeder(ctx, seedAgent, seedCfg); err != nil {
+			return rl.Observation{}, fmt.Errorf("rlenv: episode seeding: %w", err)
+		}
+		if e.seedAtGoal() {
+			if err := e.seedFarTargets(ctx); err != nil {
+				return rl.Observation{}, fmt.Errorf("rlenv: episode seeding: %w", err)
+			}
+			e.recordSubgoalSeed(e.targetX, e.targetY, e.targetZ)
+		}
+	}
+
+	if err := e.refreshTaskTargets(ctx); err != nil {
+		return rl.Observation{}, err
+	}
+	e.prevAvoidPhi = avoidPhi(e.avoidDangerDistanceNow(x, y, z), avoidProfileFor(e.cfg.AvoidTargetMobType).SafeRadius)
+	e.avoidStepsSurvived = 0
+	// Reset the sculk warning-level mirror to 0 for the new episode, and
+	// baseline the agent-level sequence numbers to whatever they already
+	// are, so a shriek/warning sound from before this Reset is never
+	// replayed into the new episode by updateSculkWarningLevel.
+	e.sculkWarningLevel = 0
+	e.sculkLastIncreaseAt = time.Time{}
+	e.sculkLastChangeAt = time.Time{}
+	_, _, _, _, shriekSeq, _ := e.agent.GetLastSculkShriek()
+	e.sculkLastSeenShriekSeq = shriekSeq
+	_, _, warningSoundSeq, _ := e.agent.GetLastSculkWarningSound()
+	e.sculkLastSeenWarningSoundSeq = warningSoundSeq
+	e.baselineTaskCounters(ctx)
+	e.markExploredQuadrant(x, y, z)
+	obs := e.observeNow(ctx, x, y, z, yaw, pitch, resetGoalX, resetGoalY, resetGoalZ, health, food, saturation, healthKnown)
+	// Seed Config.StuckTimeout's baseline with this episode's starting
+	// observation, not nil — a bot that's already idle from the very first
+	// Step (nothing moved it since Reset) should count toward the timeout
+	// starting there, not only once a second Step happens to repeat the
+	// first Step's own result. See Step's own use of lastObsValues.
+	e.lastObsValues = append(e.lastObsValues[:0], obs.Values...)
+	return obs, nil
+}
+
+// observeNow builds the observation for the current state outside Step:
+// Reset's first observation and BeginSubgoalActivation's post-switch one.
+// (goalX, goalY, goalZ) is the goto target the observation measures
+// against (currentGoToTarget at the caller's point in time). It reads but
+// never mutates per-step state; Step builds its own observation inline
+// because it interleaves that with sculk/damage bookkeeping.
+func (e *Environment) observeNow(ctx context.Context, x, y, z, yaw, pitch, goalX, goalY, goalZ float64, health float32, food int32, saturation float32, healthKnown bool) rl.Observation {
+	obsMineX, obsMineY, obsMineZ, obsMineVisible := e.observationMineTarget()
+	unknownDx, unknownDy, unknownDz, unknownValid := e.observationUnknownDirection(x, y, z)
+	obsCombatHealth, _ := e.combatTargetHealthNow()
+	wardenAnger, wardenRoaring, wardenApplicable := e.wardenAngerAndPose()
+	creeperIgnited, creeperIgnitedKnown := e.creeperIgnitedNow(ctx)
+	heardWardenX, heardWardenY, heardWardenZ, heardWardenAge, heardWardenKnown := e.heardWardenSoundNow()
+	lodestoneX, lodestoneY, lodestoneZ, lodestoneSameDimension, lodestoneKnown := e.lodestoneTargetNow()
+	justTookDamageX, justTookDamageZ, justTookDamageHasPosition, justTookDamageHostile, justTookDamageAge, justTookDamageKnown := e.justTookDamageNow()
+	return buildObservation(x, y, z, yaw, pitch, goalX, goalY, goalZ, health, food, saturation, healthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, e.goToTargetActive(), e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", wardenAnger, wardenRoaring, wardenApplicable, heardWardenX, heardWardenY, heardWardenZ, heardWardenAge, heardWardenKnown, lodestoneX, lodestoneY, lodestoneZ, lodestoneSameDimension, lodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0, e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible, e.cfg.TrialSpawnerSearchRadius > 0, e.avoidMuffledNow(x, y, z), e.sculkWarningLevelNormNow(), creeperIgnited, creeperIgnitedKnown, justTookDamageX, justTookDamageZ, justTookDamageHasPosition, justTookDamageHostile, justTookDamageAge, justTookDamageKnown)
+}
+
+// resolveGoToTarget computes the goto target for the active task (e.cfg's
+// TargetOffset, jittered) relative to (x, y, z), ground-snapping/repairing
+// it when the agent can report terrain. Shared by resetAttempt and
+// BeginSubgoalActivation, so a mid-episode activation's target goes
+// through exactly the same checks a Reset-time one does. It does not
+// write e.targetX/Y/Z; the caller does.
+func (e *Environment) resolveGoToTarget(ctx context.Context, x, y, z float64) (tx, ty, tz float64, err error) {
 	targetOffset := e.cfg.TargetOffset
 	for i := range targetOffset {
 		targetOffset[i] = e.jitter(targetOffset[i], i)
@@ -1028,178 +1127,44 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	// behavior exactly.
 	tooClose, walkableFound := false, true
 	for attempt := 0; ; attempt++ {
-		e.targetX = x + targetOffset[0]
-		e.targetY = y + targetOffset[1]
-		e.targetZ = z + targetOffset[2]
+		tx = x + targetOffset[0]
+		ty = y + targetOffset[1]
+		tz = z + targetOffset[2]
 
-		tooClose = jitterActive && distance3(x, y, z, e.targetX, e.targetY, e.targetZ) <= e.cfg.ArrivalThreshold
+		tooClose = jitterActive && distance3(x, y, z, tx, ty, tz) <= e.cfg.ArrivalThreshold
 		walkableFound = true
 		if !tooClose && checkWalkability {
 			var wx, wy, wz float64
 			if e.seedAtGoal() {
-				wx, wy, wz, walkableFound = findGroundedTarget(walkabilityCtx, walkAgent, e.targetX, e.targetY, e.targetZ)
+				wx, wy, wz, walkableFound = findGroundedTarget(walkabilityCtx, walkAgent, tx, ty, tz)
 			} else {
-				wx, wy, wz, walkableFound = findWalkableTarget(walkabilityCtx, walkAgent, e.agent, e.targetX, e.targetY, e.targetZ)
+				wx, wy, wz, walkableFound = findWalkableTarget(walkabilityCtx, walkAgent, e.agent, tx, ty, tz)
 			}
 			if walkableFound {
-				e.targetX, e.targetY, e.targetZ = wx, wy, wz
+				tx, ty, tz = wx, wy, wz
 			}
 			if !walkableFound && walkabilityCtx.Err() != nil {
-				return rl.Observation{}, fmt.Errorf("rlenv: walkability retry loop exceeded its %s aggregate time budget on attempt %d/%d (last tried (%.1f,%.1f,%.1f)) — check Config.TargetOffset/Jitter/terrain, or whether the bot's own position is reachability-disconnected from its surroundings", resetWalkabilityBudget, attempt, maxJitterRetries, e.targetX, e.targetY, e.targetZ)
+				return 0, 0, 0, fmt.Errorf("rlenv: walkability retry loop exceeded its %s aggregate time budget on attempt %d/%d (last tried (%.1f,%.1f,%.1f)) — check Config.TargetOffset/Jitter/terrain, or whether the bot's own position is reachability-disconnected from its surroundings", resetWalkabilityBudget, attempt, maxJitterRetries, tx, ty, tz)
 			}
 		}
 		if !tooClose && walkableFound {
 			break
 		}
 		if !jitterActive {
-			return rl.Observation{}, fmt.Errorf("rlenv: no walkable+reachable cell found near goto target (%.1f,%.1f,%.1f) within %d blocks vertically / %d horizontally — check Config.TargetOffset/terrain", e.targetX, e.targetY, e.targetZ, verticalSearchRadius, horizontalSearchRadius)
+			return 0, 0, 0, fmt.Errorf("rlenv: no walkable+reachable cell found near goto target (%.1f,%.1f,%.1f) within %d blocks vertically / %d horizontally — check Config.TargetOffset/terrain", tx, ty, tz, verticalSearchRadius, horizontalSearchRadius)
 		}
 		if attempt >= maxJitterRetries {
 			if tooClose {
-				return rl.Observation{}, fmt.Errorf("rlenv: %d consecutive jittered targets landed within ArrivalThreshold (%.2f) of the reset position — check Config.TargetOffset/Jitter/ArrivalThreshold", maxJitterRetries, e.cfg.ArrivalThreshold)
+				return 0, 0, 0, fmt.Errorf("rlenv: %d consecutive jittered targets landed within ArrivalThreshold (%.2f) of the reset position — check Config.TargetOffset/Jitter/ArrivalThreshold", maxJitterRetries, e.cfg.ArrivalThreshold)
 			}
-			return rl.Observation{}, fmt.Errorf("rlenv: %d consecutive jittered targets found no walkable+reachable cell (last tried (%.1f,%.1f,%.1f)) within %d blocks vertically / %d horizontally — check Config.TargetOffset/Jitter/terrain", maxJitterRetries, e.targetX, e.targetY, e.targetZ, verticalSearchRadius, horizontalSearchRadius)
+			return 0, 0, 0, fmt.Errorf("rlenv: %d consecutive jittered targets found no walkable+reachable cell (last tried (%.1f,%.1f,%.1f)) within %d blocks vertically / %d horizontally — check Config.TargetOffset/Jitter/terrain", maxJitterRetries, tx, ty, tz, verticalSearchRadius, horizontalSearchRadius)
 		}
 		targetOffset = e.cfg.TargetOffset
 		for i := range targetOffset {
 			targetOffset[i] = e.jitter(targetOffset[i], i)
 		}
 	}
-
-	resetGoalX, resetGoalY, resetGoalZ := e.currentGoToTarget()
-	e.prevDistance = distance3(x, y, z, resetGoalX, resetGoalY, resetGoalZ)
-	e.prevGoToTargetX, e.prevGoToTargetY, e.prevGoToTargetZ = resetGoalX, resetGoalY, resetGoalZ
-
-	// The flight target is a fixed point, resolved once here like
-	// targetX/Y/Z above — no walkability/reachability retry loop applies
-	// (that machinery is ground-pathfinding-specific; an airborne glide
-	// target has no "walkable cell" to find). Jittered the same way
-	// TargetOffset is, from the same base (x, y, z), using the same
-	// Config.Jitter magnitudes — a second, independent jitter field was
-	// judged unnecessary for a first pass (docs/plans/
-	// RL_ACTION_SPACE_EXPANSION_II.md Phase 3).
-	flyOffset := e.cfg.FlyTargetOffset
-	for i := range flyOffset {
-		flyOffset[i] = e.jitter(flyOffset[i], i)
-	}
-	e.flyTargetX = x + flyOffset[0]
-	e.flyTargetY = y + flyOffset[1]
-	e.flyTargetZ = z + flyOffset[2]
-
-	e.episodeStarted = true
-
-	health, food, saturation, healthKnown := e.agent.Health()
-	e.prevHealth, e.prevHealthKnown = health, healthKnown
-
-	if e.cfg.Seeder != nil {
-		seedAgent, ok := e.agent.(SeedAgent)
-		if !ok {
-			return rl.Observation{}, errSeederRequiresSeedAgent
-		}
-		// A composite "go there, then mine/craft" episode's mine block or
-		// crafting table belongs near the goto target, out of sight of the
-		// start - the seeder's near-the-bot placement would defeat the task.
-		seedCfg := e.cfg
-		if e.seedAtGoal() {
-			seedCfg.MineTargetBlock, seedCfg.CraftTargetItem = "", ""
-		}
-		if err := e.cfg.Seeder(ctx, seedAgent, seedCfg); err != nil {
-			return rl.Observation{}, fmt.Errorf("rlenv: episode seeding: %w", err)
-		}
-		if e.seedAtGoal() {
-			if err := e.seedFarTargets(ctx); err != nil {
-				return rl.Observation{}, fmt.Errorf("rlenv: episode seeding: %w", err)
-			}
-		}
-	}
-
-	if err := e.refreshMineTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	if err := e.refreshSleepTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	if err := e.refreshPortalTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	if err := e.refreshPortalFrameTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	if err := e.refreshVaultTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	if err := e.refreshTrialSpawnerTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	e.refreshDimension()
-	if err := e.refreshMineBuriedExistence(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	if err := e.refreshPickupTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	if err := e.refreshRideTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	if err := e.refreshCombatTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	if err := e.refreshAvoidTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	e.prevAvoidPhi = avoidPhi(e.avoidDangerDistanceNow(x, y, z), avoidProfileFor(e.cfg.AvoidTargetMobType).SafeRadius)
-	e.avoidStepsSurvived = 0
-	// Reset the sculk warning-level mirror to 0 for the new episode, and
-	// baseline the agent-level sequence numbers to whatever they already
-	// are, so a shriek/warning sound from before this Reset is never
-	// replayed into the new episode by updateSculkWarningLevel.
-	e.sculkWarningLevel = 0
-	e.sculkLastIncreaseAt = time.Time{}
-	e.sculkLastChangeAt = time.Time{}
-	_, _, _, _, shriekSeq, _ := e.agent.GetLastSculkShriek()
-	e.sculkLastSeenShriekSeq = shriekSeq
-	_, _, warningSoundSeq, _ := e.agent.GetLastSculkWarningSound()
-	e.sculkLastSeenWarningSoundSeq = warningSoundSeq
-	if err := e.refreshCreeperTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	if err := e.refreshSpearTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	if err := e.refreshMaceTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	if err := e.refreshFollowTarget(ctx); err != nil {
-		return rl.Observation{}, err
-	}
-	e.craftCount = e.craftCountNow()
-	e.pickupCount = e.pickupCountNow()
-	e.placeCount = e.placeCountNow()
-	e.gunpowderCount = e.gunpowderCountNow()
-	e.mounted = e.agent.IsMounted()
-	e.followed = e.agent.IsFollowing()
-	e.refreshChain()
-	e.craftReady = e.craftReadyNow(ctx)
-	e.refreshCraftIngredientMemory(ctx)
-	e.refreshPlaceIngredientMemory(ctx)
-	e.markExploredQuadrant(x, y, z)
-	e.equipReady = e.equipReadyNow()
-	obsMineX, obsMineY, obsMineZ, obsMineVisible := e.observationMineTarget()
-	unknownDx, unknownDy, unknownDz, unknownValid := e.observationUnknownDirection(x, y, z)
-	obsCombatHealth, _ := e.combatTargetHealthNow()
-	wardenAnger, wardenRoaring, wardenApplicable := e.wardenAngerAndPose()
-	creeperIgnited, creeperIgnitedKnown := e.creeperIgnitedNow(ctx)
-	heardWardenX, heardWardenY, heardWardenZ, heardWardenAge, heardWardenKnown := e.heardWardenSoundNow()
-	lodestoneX, lodestoneY, lodestoneZ, lodestoneSameDimension, lodestoneKnown := e.lodestoneTargetNow()
-	justTookDamageX, justTookDamageZ, justTookDamageHasPosition, justTookDamageHostile, justTookDamageAge, justTookDamageKnown := e.justTookDamageNow()
-	obs := buildObservation(x, y, z, yaw, pitch, resetGoalX, resetGoalY, resetGoalZ, health, food, saturation, healthKnown, obsMineX, obsMineY, obsMineZ, obsMineVisible, unknownDx, unknownDy, unknownDz, unknownValid, e.craftReady, e.goToTargetActive(), e.cfg.MineTargetBlock != "", e.cfg.CraftTargetItem != "", e.cfg.NormalizeObservation, e.chainObs(), e.sleepWindowActive, e.timeOfDayTicks, e.timeOfDayKnown, e.sleepX, e.sleepY, e.sleepZ, e.sleepVisible, e.equipReady, e.cfg.EquipTargetItem != "", e.pickupX, e.pickupY, e.pickupZ, e.pickupVisible, e.pickupTaskActive(), e.flyTargetX, e.flyTargetY, e.flyTargetZ, e.cfg.FlyTargetActive, e.agent.IsGliding(), e.agent.IsEquipped(elytraItemName), e.rideX, e.rideY, e.rideZ, e.rideVisible, e.mounted, e.cfg.RideVehicleType != "", e.combatX, e.combatY, e.combatZ, obsCombatHealth, e.combatVisible, e.cfg.CombatTargetMobType != "", e.placeStandaloneReady(), e.cfg.ChainStage == 0 && e.cfg.PlaceTargetItem != "", e.followTargetVisible, e.followed, e.cfg.FollowTargetPlayerName != "", e.creeperX, e.creeperY, e.creeperZ, e.creeperVisible, e.cfg.CreeperGunpowderActive, e.spearX, e.spearY, e.spearZ, e.spearVisible, e.cfg.SpearChargeTargetMobType != "", e.maceX, e.maceY, e.maceZ, e.maceVisible, e.cfg.MaceSmashTargetMobType != "", e.portalX, e.portalY, e.portalZ, e.portalVisible, e.cfg.PortalSearchRadius > 0, e.portalFrame.IgnitionBlock.X, e.portalFrame.IgnitionBlock.Y, e.portalFrame.IgnitionBlock.Z, e.portalFrameVisible, e.cfg.LightPortalSearchRadius > 0, e.craftIngredientX, e.craftIngredientY, e.craftIngredientZ, e.craftIngredientValid, e.placeIngredientX, e.placeIngredientY, e.placeIngredientZ, e.placeIngredientValid, e.pillarUpReadyNow(), e.cfg.PillarUpTargetItem != "", e.agent.IsSneaking(), e.avoidX, e.avoidY, e.avoidZ, e.avoidVisible, e.cfg.AvoidTargetMobType != "", wardenAnger, wardenRoaring, wardenApplicable, heardWardenX, heardWardenY, heardWardenZ, heardWardenAge, heardWardenKnown, lodestoneX, lodestoneY, lodestoneZ, lodestoneSameDimension, lodestoneKnown, e.vaultX, e.vaultY, e.vaultZ, e.vaultVisible, e.agent.IsEquipped(vaultKeyItemName), e.cfg.UnlockVaultSearchRadius > 0, e.trialSpawnerX, e.trialSpawnerY, e.trialSpawnerZ, e.trialSpawnerVisible, e.cfg.TrialSpawnerSearchRadius > 0, e.avoidMuffledNow(x, y, z), e.sculkWarningLevelNormNow(), creeperIgnited, creeperIgnitedKnown, justTookDamageX, justTookDamageZ, justTookDamageHasPosition, justTookDamageHostile, justTookDamageAge, justTookDamageKnown)
-	// Seed Config.StuckTimeout's baseline with this episode's starting
-	// observation, not nil — a bot that's already idle from the very first
-	// Step (nothing moved it since Reset) should count toward the timeout
-	// starting there, not only once a second Step happens to repeat the
-	// first Step's own result. See Step's own use of lastObsValues.
-	e.lastObsValues = append(e.lastObsValues[:0], obs.Values...)
-	return obs, nil
+	return tx, ty, tz, nil
 }
 
 // craftCountNow returns the bot's current held count of
@@ -3497,6 +3462,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	if !e.episodeStarted {
 		return rl.StepResult{}, fmt.Errorf("rlenv: Step called before Reset")
 	}
+	e.lastSubgoalTermination = ""
 
 	if _, _, _, ok := e.agent.GetPosition(); !ok {
 		return rl.StepResult{}, errPositionUnknown
@@ -4187,6 +4153,10 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	if done {
 		doneReason = "reward"
 	}
+	// subgoalTermination is set by the SubgoalControlled branches below
+	// when the active subgoal's task succeeds this step - see
+	// SubgoalTermination.
+	subgoalTermination := ""
 	if gotoActive && newDistance <= e.cfg.ArrivalThreshold {
 		if e.compositeGotoTask() {
 			// "Go there, then mine/craft/use-vault/clear-spawner":
@@ -4216,12 +4186,18 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 				reward += arrivalBonus
 				e.arrived = true
 			}
-		} else {
+		} else if !e.cfg.SubgoalControlled {
 			reward += arrivalBonus
-			if !e.cfg.SubgoalControlled {
-				done = true
-				doneReason = "goto"
-			}
+			done = true
+			doneReason = "goto"
+		} else if !e.arrived {
+			// Under subgoal control the episode keeps going after arrival,
+			// so latch it the way the composite branch above does: pay and
+			// signal once per activation, not on every step the bot stays
+			// within ArrivalThreshold (docs/plans/37 addendum, M2).
+			reward += arrivalBonus
+			e.arrived = true
+			subgoalTermination = "goto"
 		}
 	}
 	if mined {
@@ -4239,6 +4215,8 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 			if !e.cfg.SubgoalControlled {
 				done = true
 				doneReason = "mine"
+			} else {
+				subgoalTermination = "mine"
 			}
 		}
 		if restorableBlockName(prevMineBlockName) {
@@ -4250,6 +4228,8 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		if !e.cfg.SubgoalControlled {
 			done = true
 			doneReason = "craft"
+		} else {
+			subgoalTermination = "craft"
 		}
 	}
 	if equippedThisStep {
@@ -4346,9 +4326,13 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		doneReason = "macesmash"
 	}
 	reward += chainReward
-	if chainDone && !e.cfg.SubgoalControlled {
-		done = true
-		doneReason = "chain"
+	if chainDone {
+		if !e.cfg.SubgoalControlled {
+			done = true
+			doneReason = "chain"
+		} else {
+			subgoalTermination = "chain"
+		}
 	}
 	e.prevDistance = newDistance
 	e.prevGoToTargetX, e.prevGoToTargetY, e.prevGoToTargetZ = goalX, goalY, goalZ
@@ -4670,6 +4654,8 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	}
 	if done {
 		e.lastDoneReason = doneReason
+	} else {
+		e.lastSubgoalTermination = subgoalTermination
 	}
 
 	return rl.StepResult{Observation: obs, Reward: reward, Done: done}, nil
@@ -5518,11 +5504,18 @@ const farSeedOffset = 2
 // inside the placement. Placed blocks are recorded and removed at the next
 // Reset.
 func (e *Environment) seedFarTargets(ctx context.Context) error {
+	return e.seedFarTargetsAt(ctx, e.targetX, e.targetY, e.targetZ)
+}
+
+// seedFarTargetsAt is seedFarTargets against an explicit goto target
+// rather than e.targetX/Y/Z - used by seedSubgoals, which seeds for a
+// task other than the one whose target e.targetX/Y/Z holds.
+func (e *Environment) seedFarTargetsAt(ctx context.Context, tx, ty, tz float64) error {
 	far, ok := e.agent.(FarSeedAgent)
 	if !ok {
 		return errFarSeedRequiresFarSeedAgent
 	}
-	x, y, z := int(math.Floor(e.targetX))+farSeedOffset, int(math.Floor(e.targetY)), int(math.Floor(e.targetZ))
+	x, y, z := int(math.Floor(tx))+farSeedOffset, int(math.Floor(ty)), int(math.Floor(tz))
 	if e.cfg.ChainStage > 0 {
 		return e.seedChain(ctx, far, x, y, z)
 	}

@@ -24,7 +24,7 @@ require (
 	github.com/moby/moby/client v0.2.1
 	github.com/ollama/ollama v0.40.8
 	github.com/pkg/errors v0.9.1
-	github.com/reallyoldfogie/cRL-go v0.11.0
+	github.com/reallyoldfogie/cRL-go v0.21.0
 	github.com/reallyoldfogie/mc-bot-go v0.2.11
 	github.com/reallyoldfogie/mc-client-test-go v0.3.0
 	github.com/reallyoldfogie/mc-data-gen/loader v0.0.4
@@ -41,6 +41,7 @@ require (
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/buger/jsonparser v1.1.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/chewxy/math32 v1.11.2 // indirect
 	github.com/containerd/errdefs v1.0.0 // indirect
 	github.com/containerd/errdefs/pkg v0.3.0 // indirect
 	github.com/distribution/reference v0.6.0 // indirect
@@ -67,5 +68,6 @@ require (
 	golang.org/x/sync v0.22.0 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/xerrors v0.0.0-20231012003039-104605ab7028 // indirect
+	gonum.org/v1/gonum v0.17.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
