@@ -3,7 +3,9 @@ package rlenv
 import (
 	"math"
 
+	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/rl"
+	"github.com/reallyoldfogie/mc-agent/inventoryobs"
 )
 
 // observationSize is the fixed length of every rl.Observation this package
@@ -720,7 +722,40 @@ import (
 // for plan 34's ambient sudden-damage signal - deliberately ungated on
 // any config field, the same "observable regardless of task" reasoning
 // creeperIgnited/avoidMuffled above already use.
-const observationSize = 135
+//
+// Indices 135-3495 are docs/plans/37's M7 inventory block (package
+// inventoryobs): index 135 is inventoryKnown (0 until the server's first
+// inventory sync), then 42 slot records of 80 features each - hotbar
+// 0-8, main inventory, a copy of the main-hand slot, offhand, then armor
+// head/chest/legs/feet. Every item and enchantment is identified by a
+// code derived from its string id, never a numeric registry id, so the
+// block means the same thing on every supported version. Values are
+// pre-normalized to [-1, 1] whatever NormalizeObservation says. A model
+// consumes it through cRL-go's learned slot encoder
+// (InventoryObservationLayout), not as 3,361 raw trunk inputs.
+const observationSize = baseObservationSize + inventoryobs.ObservationSize
+
+// baseObservationSize is the length of the non-inventory part
+// buildObservation produces (indices 0-134).
+const baseObservationSize = 135
+
+// InventoryFlagIndex is the observation index of the inventoryKnown flag;
+// the slot records follow it.
+const InventoryFlagIndex = baseObservationSize
+
+// InventoryObservationLayout describes the inventory block for cRL-go's
+// slot encoder (actorcritic.InputLayout). Trainers pass it to
+// actorcritic.NewParamsWithLayout / hierarchical.Config.Layout.
+func InventoryObservationLayout() actorcritic.InputLayout {
+	return inventoryobs.Layout(InventoryFlagIndex)
+}
+
+// InventoryObservationAgent is the optional capability that fills the
+// inventory block (the live agent implements it). Without it the block
+// is all zeros (inventoryKnown = 0).
+type InventoryObservationAgent interface {
+	EncodeInventoryObservation(dst []float32)
+}
 
 // NormalizedObservation's scales (Config.NormalizeObservation): every feature
 // divided by the largest magnitude it normally takes, so they all land near

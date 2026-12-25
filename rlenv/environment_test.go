@@ -3,6 +3,7 @@ package rlenv_test
 import (
 	"context"
 	"errors"
+	"github.com/reallyoldfogie/mc-agent/inventoryobs"
 	"math/rand"
 	"testing"
 	"time"
@@ -96,8 +97,8 @@ func TestObservationSizeAndActionSpace(t *testing.T) {
 	// layout. This exact value is also what makes cmd/rl-train's
 	// EnvironmentID ("mc-agent-rlenv:actions=%d:obs=%d") automatically
 	// reject an old checkpoint trained against a shorter observation.
-	if got := env.ObservationSize(); got != 135 {
-		t.Fatalf("ObservationSize() = %d, want 135", got)
+	if got := env.ObservationSize(); got != 135+inventoryobs.ObservationSize {
+		t.Fatalf("ObservationSize() = %d, want %d", got, 135+inventoryobs.ObservationSize)
 	}
 	if got := env.ActionSpace(); got != rlenv.NumActions {
 		t.Fatalf("ActionSpace() = %d, want %d", got, rlenv.NumActions)

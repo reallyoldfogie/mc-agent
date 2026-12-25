@@ -24,11 +24,11 @@ require (
 	github.com/moby/moby/client v0.2.1
 	github.com/ollama/ollama v0.40.8
 	github.com/pkg/errors v0.9.1
-	github.com/reallyoldfogie/cRL-go v0.21.0
+	github.com/reallyoldfogie/cRL-go v0.22.0
 	github.com/reallyoldfogie/mc-bot-go v0.2.11
 	github.com/reallyoldfogie/mc-client-test-go v0.3.0
-	github.com/reallyoldfogie/mc-data-gen/loader v0.0.4
-	github.com/reallyoldfogie/mc-protocol-go v0.1.0
+	github.com/reallyoldfogie/mc-data-gen/loader v0.0.5
+	github.com/reallyoldfogie/mc-protocol-go v0.1.1
 	github.com/reallyoldfogie/mc-replay-go v0.0.5
 	github.com/stretchr/testify v1.12.1
 	go.etcd.io/bbolt v1.5.0

@@ -369,3 +369,9 @@ func (c *containerHandler) SendContainerButtonClick(conn models.PacketWriter, wi
 	}
 	return nil
 }
+
+// SlotComponentName implements models.SlotComponentNamer.
+func (c *containerHandler) SlotComponentName(typeID int32) (string, bool) {
+	name, ok := componentTypeIDToName[typeID]
+	return name, ok
+}

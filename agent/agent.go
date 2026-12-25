@@ -424,6 +424,12 @@ type agent struct {
 	heldSlotSet     bool
 	heldSlotUpdates chan int16
 
+	// dataBasePath is the resolved mc-data-gen data directory ("" until
+	// resolved); inventory observation loads its item table from it.
+	dataBasePath string
+	// inventoryTableErrLogged: inventoryTable logs a load failure once.
+	inventoryTableErrLogged atomic.Bool
+
 	// chatHandlersInitialized guards initChatCommandHandlers against the
 	// Init() setup block running more than once per agent.
 	chatHandlersInitialized bool
@@ -908,6 +914,7 @@ func (a *agent) Init(ctx context.Context) error {
 		}
 		dataBasePath, err := agentutils.ResolveDataPath(a.cfg.MCDataGenPath, mcDataGenCacheDir, "")
 		if err == nil {
+			a.dataBasePath = dataBasePath
 			a.logf("[Agent %s] Resolved data path: %s", a.cfg.Name, dataBasePath)
 			// Verify path exists and has version directory
 			versionPath := filepath.Join(dataBasePath, a.cfg.Version)
