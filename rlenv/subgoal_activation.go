@@ -309,6 +309,16 @@ func (e *Environment) BeginSubgoalActivation(ctx context.Context, override TaskO
 	if err := e.refreshTaskTargets(ctx); err != nil {
 		return rl.Observation{}, fmt.Errorf("rlenv: subgoal activation: %w", err)
 	}
+	// Fill this activation's gaps (option (iv)) before the success
+	// baselines below, so a granted item or placed block isn't counted as
+	// progress.
+	if e.cfg.SubgoalGapFill {
+		if e.fillActivationGaps(ctx) {
+			if err := e.refreshMineTarget(ctx); err != nil {
+				return rl.Observation{}, fmt.Errorf("rlenv: subgoal activation: %w", err)
+			}
+		}
+	}
 	e.prevAvoidPhi = avoidPhi(e.avoidDangerDistanceNow(x, y, z), avoidProfileFor(e.cfg.AvoidTargetMobType).SafeRadius)
 	e.avoidStepsSurvived = 0
 	e.baselineTaskCounters(ctx)

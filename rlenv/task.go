@@ -1056,6 +1056,22 @@ type Config struct {
 	// addendum change M4. Nil (the default) seeds nothing extra.
 	SubgoalSeedSelector func(episode int, rng *rand.Rand) []TaskOverride
 
+	// SubgoalGapFill turns on the activation-time gap detector (docs/plans/
+	// 37-hierarchical-rl-task-autonomy.md, option (iv)): every
+	// BeginSubgoalActivation checks what the new task needs right now
+	// (its mine tool, a visible mine target, a placed crafting table, its
+	// craft ingredients) and fills the gaps SubgoalProducible says no
+	// subgoal can produce. A placed crafting table is always filled. Every
+	// fill is additive - nothing the bot gathered is removed. Off (the
+	// default) leaves activations exactly as before.
+	SubgoalGapFill bool
+
+	// SubgoalProducible reports whether some task in the active subgoal set
+	// can produce item (by crafting, mining, or gathering it), so the gap
+	// detector must leave acquiring it to the policy. Nil means nothing is
+	// producible: every detected gap is filled.
+	SubgoalProducible func(item string) bool
+
 	// TaskSelector, if set, is called once per Reset (after any
 	// Config.ResetOrigin teleport, before this episode's target/jitter is
 	// computed) to choose which task(s) are active this specific episode,
