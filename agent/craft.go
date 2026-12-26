@@ -648,6 +648,16 @@ func (a *agent) CraftItem(ctx context.Context, itemName string) error {
 		return fmt.Errorf("no known crafting recipe for %s", itemName)
 	}
 
+	// Check the whole recipe's counts before touching a grid. Placing cell
+	// by cell can't be trusted to notice running out: the clicks go out
+	// faster than the server's replies, so the inventory view is partly
+	// predicted (found live 2026-12-26: bots holding 3 planks "placed" all 8
+	// of a chest's, the 3 that really landed made a slab recipe, and the
+	// bot collected oak_slab x6 and then timed out waiting for a chest).
+	if short := missingIngredients(recipe.grid[:], a.InventoryCount); len(short) > 0 {
+		return fmt.Errorf("craft %s: missing ingredient (need %d more of: %s)", itemName, short[0].Missing, strings.Join(short[0].Candidates, ", "))
+	}
+
 	beforeCount := a.InventoryCount(itemName)
 
 	if recipe.fitsInventoryGrid() {
@@ -769,6 +779,13 @@ func (a *agent) executeCraft(ctx context.Context, itemName string, recipe crafti
 	if !ok {
 		a.logCraftGrid(itemName, layout)
 		return fmt.Errorf("craft %s: grid did not produce a result (ingredients may not actually match the recipe)", itemName)
+	}
+	// The grid can match a different recipe than the one asked for if a
+	// placement went astray (2 planks of a chest make a pressure plate).
+	// Collecting that would waste the ingredients and never confirm.
+	if got := a.itemNameByID(int32(result.ItemID)); got != "" && got != normalizeItemName(itemName) {
+		a.logCraftGrid(itemName, layout)
+		return fmt.Errorf("craft %s: grid produced %s instead", itemName, got)
 	}
 	if err := a.ShiftClickSlot(layout.outputSlot, result); err != nil {
 		return fmt.Errorf("collect crafted %s: %w", itemName, err)
@@ -914,22 +931,15 @@ func (a *agent) InventoryCount(itemName string) int {
 	return count
 }
 
-// Craftable reports an approximate "does the player currently hold at least
-// one of each required ingredient" check for itemName's recipe — used as
-// rlenv's craftReady observation bit (docs/plans/RL_TRAINING_LOOP_PLAN.md
-// Phase 1c) so a policy can learn when attempting the craft action is even
-// worth trying, the same role FindVisibleBlock's result plays for mine's
-// mineVisible bit.
-//
-// Deliberately approximate, not a guarantee CraftItem would actually
-// succeed: it checks each grid cell's ingredient candidates independently
-// via InventoryCount rather than reserving counts across cells, so a recipe
-// needing two units of the *same* scarce item when only one is held reports
-// true even though CraftItem would still fail partway through placement.
-// Acceptable for a coarse "worth trying" signal; CraftItem's own real
-// placement/error handling remains the source of truth for whether a craft
-// actually succeeds. false if itemName has no known recipe or the recipe
-// cache can't be read — mirrors InventoryCount's no-error contract.
+// Craftable reports whether the player holds enough of every ingredient
+// for itemName's recipe, counted across the whole grid (a chest needs 8
+// planks, not 1) - used as rlenv's craftReady observation bit
+// (docs/plans/RL_TRAINING_LOOP_PLAN.md Phase 1c) so a policy can learn when
+// attempting the craft action is worth trying, the same role
+// FindVisibleBlock's result plays for mine's mineVisible bit. It used to
+// check each cell independently, which reported a chest craftable with 1
+// plank. false if itemName has no known recipe or the recipe cache can't be
+// read - mirrors InventoryCount's no-error contract.
 func (a *agent) Craftable(itemName string) bool {
 	recipes, err := a.loadCraftingRecipes()
 	if err != nil {
@@ -939,22 +949,19 @@ func (a *agent) Craftable(itemName string) bool {
 	if !ok {
 		return false
 	}
-	for _, candidates := range recipe.grid {
-		if len(candidates) == 0 {
-			continue
-		}
-		found := false
-		for _, candidate := range candidates {
-			if a.InventoryCount(candidate) > 0 {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
+	return len(missingIngredients(recipe.grid[:], a.InventoryCount)) == 0
+}
+
+// itemNameByID is the normalized item name for id, or "" without an item
+// manager.
+func (a *agent) itemNameByID(id int32) string {
+	a.itemMgrMu.RLock()
+	itemMgr := a.itemMgr
+	a.itemMgrMu.RUnlock()
+	if itemMgr == nil {
+		return ""
 	}
-	return true
+	return normalizeItemName(itemMgr.GetItemNameByID(id))
 }
 
 // logCraftGrid logs the window's grid and output slots as this bot sees
