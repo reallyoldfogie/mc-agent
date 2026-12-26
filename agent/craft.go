@@ -669,10 +669,21 @@ func (a *agent) CraftItem(ctx context.Context, itemName string) error {
 			return fmt.Errorf("craft %s: %w", itemName, err)
 		}
 		err = a.executeCraft(ctx, itemName, recipe, layout)
-		a.CloseContainer()
-		if err != nil {
-			return err
+		if err == nil {
+			// Confirm before closing the table, not after. While the table
+			// is open, mc-bot-go mirrors its player rows into window 0, so
+			// InventoryCount sees the result as soon as the server's reply
+			// to the shift-click lands. Closing first loses that reply when
+			// it arrives after the close: mc-bot-go drops content for a
+			// closed window, and the server never resends window 0 on close
+			// (vanilla shares one Inventory across menus). The crafted item
+			// then stayed invisible until some later full resync - every
+			// table craft (wooden_pickaxe, bowl, chest) reported "inventory
+			// increase never confirmed" although the server had made it.
+			err = a.awaitInventoryIncrease(ctx, itemName, beforeCount)
 		}
+		a.CloseContainer()
+		return err
 	}
 
 	return a.awaitInventoryIncrease(ctx, itemName, beforeCount)
