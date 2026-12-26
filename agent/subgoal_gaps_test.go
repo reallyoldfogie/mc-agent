@@ -52,10 +52,27 @@ func TestReachableFloorCellInATunnel(t *testing.T) {
 	// the bot. A cell with no open air above is never chosen.
 	allSolid := func(int, int, int) (bool, bool) { return true, true }
 	if _, _, _, ok := reachableFloorCell(5, -10, 0, allSolid); ok {
-		t.Fatal("a fully enclosed bot has no reachable floor cell")
+		t.Fatal("a bot embedded in solid blocks has no reachable cell")
 	}
 	unloaded := func(int, int, int) (bool, bool) { return false, false }
 	if _, _, _, ok := reachableFloorCell(5, -10, 0, unloaded); ok {
 		t.Fatal("unloaded cells must not be chosen")
+	}
+}
+
+func TestReachableFloorCellInAShaft(t *testing.T) {
+	// A 1x1 shaft dug straight down at (5, z=0): open from y=-10 upward in
+	// that column only. No floor cell beside the bot has open air above,
+	// so a wall cell beside its feet is used - its face toward the bot is
+	// exposed.
+	solid := func(x, y, z int) (bool, bool) {
+		if x == 5 && z == 0 && y >= -10 {
+			return false, true
+		}
+		return true, true
+	}
+	x, y, z, ok := reachableFloorCell(5, -10, 0, solid)
+	if !ok || y != -10 || !((x == 6 && z == 0) || (x == 4 && z == 0) || (x == 5 && (z == 1 || z == -1))) {
+		t.Fatalf("got (%d,%d,%d,%v), want a wall cell beside the bot's feet at y -10", x, y, z, ok)
 	}
 }

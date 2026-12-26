@@ -135,9 +135,9 @@ var reachableSeedOffsets = [][2]int{
 // always replaces the block two +X of the bot and one down: the surface
 // floor at Reset, but solid stone underground, where the placed block was
 // neither visible nor reachable (found live 2026-12-25: every mid-episode
-// crafting-table fill in a tunnel timed out). This replaces a solid floor
-// block next to the bot whose cell above is open, so the new block's top
-// face is exposed and in reach. With no such cell it falls back to
+// crafting-table fill in a tunnel timed out). This replaces a block beside
+// the bot that has a face open toward it (see reachableFloorCell), so the
+// new block is visible and in reach. With no such cell it falls back to
 // SeedNearbyBlock. A no-op if one is already visible within radius.
 func (a *agent) SeedReachableBlock(ctx context.Context, blockName string, radius int) error {
 	if a.cfg.RCON == nil {
@@ -183,9 +183,15 @@ func (a *agent) solidAt(x, y, z int) (solid, loaded bool) {
 	return a.IsSolid(state), true
 }
 
-// reachableFloorCell picks the first reachableSeedOffsets floor cell around
-// the bot's feet block (fx, fy, fz) that is solid with an open, loaded cell
-// above it.
+// reachableFloorCell picks where SeedReachableBlock places its block,
+// around the bot's feet block (fx, fy, fz):
+//
+//  1. the first reachableSeedOffsets floor cell that is solid with an
+//     open, loaded cell above it (the surface, or a tunnel's floor);
+//  2. otherwise a solid wall cell beside the bot's feet or head (a 1x1
+//     shaft dug straight down, found live 2026-12-25 - mine_buried bots
+//     have no open floor beside them). Its face toward the bot is exposed
+//     because the bot's own cell is open.
 func reachableFloorCell(fx, fy, fz int, solidAt func(x, y, z int) (solid, loaded bool)) (x, y, z int, found bool) {
 	for _, o := range reachableSeedOffsets {
 		cx, cz := fx+o[0], fz+o[1]
@@ -193,6 +199,16 @@ func reachableFloorCell(fx, fy, fz int, solidAt func(x, y, z int) (solid, loaded
 		above, aboveLoaded := solidAt(cx, fy, cz)
 		if floorLoaded && aboveLoaded && floor && !above {
 			return cx, fy - 1, cz, true
+		}
+	}
+	for _, dy := range []int{0, 1} {
+		if own, ok := solidAt(fx, fy+dy, fz); !ok || own {
+			continue
+		}
+		for _, o := range reachableSeedOffsets[:4] {
+			if wall, ok := solidAt(fx+o[0], fy+dy, fz+o[1]); ok && wall {
+				return fx + o[0], fy + dy, fz + o[1], true
+			}
 		}
 	}
 	return 0, 0, 0, false
