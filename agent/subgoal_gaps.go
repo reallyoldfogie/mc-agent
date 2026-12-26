@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -119,4 +120,80 @@ func missingIngredients(grid [][]string, have func(string) int) []rlenv.Ingredie
 		}
 	}
 	return out
+}
+
+// reachableSeedOffsets are the floor cells SeedReachableBlock tries, nearest
+// first: the four neighbours, the diagonals, then two blocks out.
+var reachableSeedOffsets = [][2]int{
+	{1, 0}, {-1, 0}, {0, 1}, {0, -1},
+	{1, 1}, {1, -1}, {-1, 1}, {-1, -1},
+	{2, 0}, {-2, 0}, {0, 2}, {0, -2},
+}
+
+// SeedReachableBlock is SeedNearbyBlock for a bot that may be anywhere,
+// including a 1x2 mining tunnel - see rlenv.GapFillAgent. SeedNearbyBlock
+// always replaces the block two +X of the bot and one down: the surface
+// floor at Reset, but solid stone underground, where the placed block was
+// neither visible nor reachable (found live 2026-12-25: every mid-episode
+// crafting-table fill in a tunnel timed out). This replaces a solid floor
+// block next to the bot whose cell above is open, so the new block's top
+// face is exposed and in reach. With no such cell it falls back to
+// SeedNearbyBlock. A no-op if one is already visible within radius.
+func (a *agent) SeedReachableBlock(ctx context.Context, blockName string, radius int) error {
+	if a.cfg.RCON == nil {
+		return fmt.Errorf("seed reachable block: RCON not configured for this agent")
+	}
+	if _, _, _, found, err := a.FindVisibleBlock(ctx, blockName, radius); err == nil && found {
+		return nil
+	}
+	pos, ok := a.GetPositionSimple()
+	if !ok {
+		return fmt.Errorf("seed reachable block: position not yet known")
+	}
+	fx, fy, fz := int(math.Floor(pos.X)), int(math.Floor(pos.Y)), int(math.Floor(pos.Z))
+	cx, cy, cz, found := reachableFloorCell(fx, fy, fz, a.solidAt)
+	if !found {
+		return a.SeedNearbyBlock(ctx, blockName, radius)
+	}
+	if _, err := a.cfg.RCON.SetBlock(ctx, int64(cx), int64(cy), int64(cz), normalizeItemName(blockName), "replace").Exec(ctx); err != nil {
+		return fmt.Errorf("setblock via RCON: %w", err)
+	}
+	deadline := time.Now().Add(seedSyncTimeout)
+	for {
+		if _, _, _, found, err := a.FindVisibleBlock(ctx, blockName, radius); err == nil && found {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("seed reachable block: placed %s at (%d, %d, %d) but it never became visible to this bot within %s", blockName, cx, cy, cz, seedSyncTimeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(seedSyncPollInterval):
+		}
+	}
+}
+
+// solidAt reports (solid, loaded) for the block at integer coordinates.
+func (a *agent) solidAt(x, y, z int) (solid, loaded bool) {
+	state, ok := a.GetBlockAt(float64(x)+0.5, float64(y)+0.5, float64(z)+0.5)
+	if !ok {
+		return false, false
+	}
+	return a.IsSolid(state), true
+}
+
+// reachableFloorCell picks the first reachableSeedOffsets floor cell around
+// the bot's feet block (fx, fy, fz) that is solid with an open, loaded cell
+// above it.
+func reachableFloorCell(fx, fy, fz int, solidAt func(x, y, z int) (solid, loaded bool)) (x, y, z int, found bool) {
+	for _, o := range reachableSeedOffsets {
+		cx, cz := fx+o[0], fz+o[1]
+		floor, floorLoaded := solidAt(cx, fy-1, cz)
+		above, aboveLoaded := solidAt(cx, fy, cz)
+		if floorLoaded && aboveLoaded && floor && !above {
+			return cx, fy - 1, cz, true
+		}
+	}
+	return 0, 0, 0, false
 }

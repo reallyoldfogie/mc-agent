@@ -53,6 +53,10 @@ type GapFillAgent interface {
 	CraftNeedsTable(itemName string) bool
 	// MissingCraftIngredients lists what itemName's recipe still lacks.
 	MissingCraftIngredients(itemName string) []IngredientShortfall
+	// SeedReachableBlock ensures blockName is placed where the bot can see
+	// and reach it from where it stands now - in a tunnel as well as on
+	// the surface - unless one is already visible within radius.
+	SeedReachableBlock(ctx context.Context, blockName string, radius int) error
 }
 
 // craftTableGapRadius matches agent.CraftItem's own table search radius:
@@ -118,7 +122,6 @@ func (e *Environment) gapProducible(g ActivationGap) bool {
 // cost the whole episode. Reports whether a mine block was placed, so the
 // caller can refresh the mine target.
 func (e *Environment) fillActivationGaps(ctx context.Context) (placedMineBlock bool) {
-	seeder, _ := e.agent.(SeedAgent)
 	gfa, _ := e.agent.(GapFillAgent)
 	for _, g := range e.activationGaps(ctx) {
 		if e.gapProducible(g) {
@@ -132,21 +135,21 @@ func (e *Environment) fillActivationGaps(ctx context.Context) (placedMineBlock b
 			}
 			err = gfa.GrantItem(ctx, g.Item, e.cfg.MineRequiredToolEnchantments, g.Count)
 		case GapMineBlock:
-			if seeder == nil {
+			if gfa == nil {
 				continue
 			}
 			radius := e.cfg.MineSearchRadius
 			if radius <= 0 {
 				radius = DefaultConfig().MineSearchRadius
 			}
-			if err = seeder.SeedNearbyBlock(ctx, g.Item, radius); err == nil {
+			if err = gfa.SeedReachableBlock(ctx, g.Item, radius); err == nil {
 				placedMineBlock = true
 			}
 		case GapCraftingTable:
-			if seeder == nil {
+			if gfa == nil {
 				continue
 			}
-			err = seeder.SeedNearbyBlock(ctx, craftingTableBlock, craftTableGapRadius)
+			err = gfa.SeedReachableBlock(ctx, craftingTableBlock, craftTableGapRadius)
 		case GapCraftIngredient:
 			if gfa == nil || len(g.Candidates) == 0 {
 				continue

@@ -33,3 +33,29 @@ func TestGiveCommandFormats(t *testing.T) {
 		t.Fatalf("enchanted give = %q, want %q", got, want)
 	}
 }
+
+func TestReachableFloorCellInATunnel(t *testing.T) {
+	// A 1x2 tunnel along +X at feet y=-10: air at y=-10 and -9 for every
+	// x, z=0; solid stone everywhere else.
+	solid := func(x, y, z int) (bool, bool) {
+		if z == 0 && (y == -10 || y == -9) {
+			return false, true
+		}
+		return true, true
+	}
+	x, y, z, ok := reachableFloorCell(5, -10, 0, solid)
+	if !ok || y != -11 || z != 0 || (x != 6 && x != 4) {
+		t.Fatalf("got (%d,%d,%d,%v), want the tunnel floor next to the bot (x 4 or 6, y -11, z 0)", x, y, z, ok)
+	}
+	// SeedNearbyBlock's fixed spot (x+2, y-1) would be (7, -11, 0): floor
+	// too here, but on the surface the same rule picks the ground beside
+	// the bot. A cell with no open air above is never chosen.
+	allSolid := func(int, int, int) (bool, bool) { return true, true }
+	if _, _, _, ok := reachableFloorCell(5, -10, 0, allSolid); ok {
+		t.Fatal("a fully enclosed bot has no reachable floor cell")
+	}
+	unloaded := func(int, int, int) (bool, bool) { return false, false }
+	if _, _, _, ok := reachableFloorCell(5, -10, 0, unloaded); ok {
+		t.Fatal("unloaded cells must not be chosen")
+	}
+}

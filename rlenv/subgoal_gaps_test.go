@@ -26,6 +26,14 @@ type gapAgent struct {
 	needsTable map[string]bool
 	missing    map[string][]rlenv.IngredientShortfall
 	grants     []grantCall
+	reachable  []seedNearbyBlockCall
+}
+
+func (g *gapAgent) SeedReachableBlock(_ context.Context, block string, radius int) error {
+	g.gmu.Lock()
+	defer g.gmu.Unlock()
+	g.reachable = append(g.reachable, seedNearbyBlockCall{blockName: block, radius: radius})
+	return nil
 }
 
 func (g *gapAgent) GrantItem(_ context.Context, item string, ench map[string]int, count int) error {
@@ -86,8 +94,8 @@ func TestGapFillGrantsAMissingToolNoSubgoalCanProduce(t *testing.T) {
 	if len(g.grants) != 1 || g.grants[0].item != "minecraft:netherite_pickaxe" || !reflect.DeepEqual(g.grants[0].enchantments, ench) {
 		t.Fatalf("grants = %+v, want one enchanted netherite pickaxe", g.grants)
 	}
-	if len(g.seedNearbyBlockCalls) != 0 {
-		t.Fatalf("a buried mine target must not be seeded near the bot: %+v", g.seedNearbyBlockCalls)
+	if len(g.reachable) != 0 || len(g.seedNearbyBlockCalls) != 0 {
+		t.Fatalf("a buried mine target must not be seeded near the bot: %+v %+v", g.reachable, g.seedNearbyBlockCalls)
 	}
 }
 
@@ -115,8 +123,8 @@ func TestGapFillAlwaysPlacesACraftingTable(t *testing.T) {
 	// always filled, and producible ingredients never are.
 	env := newGapEnv(t, g, gapConfig(true, producible("minecraft:oak_planks", "minecraft:crafting_table", "minecraft:bowl")))
 	activate(t, env, rlenv.TaskOverride{CraftTargetItem: "minecraft:bowl"})
-	if len(g.seedNearbyBlockCalls) != 1 || g.seedNearbyBlockCalls[0].blockName != "minecraft:crafting_table" || g.seedNearbyBlockCalls[0].radius != 32 {
-		t.Fatalf("seedNearbyBlockCalls = %+v, want one crafting table within 32", g.seedNearbyBlockCalls)
+	if len(g.reachable) != 1 || g.reachable[0].blockName != "minecraft:crafting_table" || g.reachable[0].radius != 32 {
+		t.Fatalf("seedNearbyBlockCalls = %+v, want one crafting table within 32", g.reachable)
 	}
 	if len(g.grants) != 0 {
 		t.Fatalf("grants = %+v, want none (planks are producible)", g.grants)
@@ -128,8 +136,8 @@ func TestGapFillSkipsTheTableWhenOneIsVisible(t *testing.T) {
 	g.tableVisible = true
 	env := newGapEnv(t, g, gapConfig(true, nil))
 	activate(t, env, rlenv.TaskOverride{CraftTargetItem: "minecraft:bowl"})
-	if len(g.seedNearbyBlockCalls) != 0 {
-		t.Fatalf("seedNearbyBlockCalls = %+v, want none (a table is in range)", g.seedNearbyBlockCalls)
+	if len(g.reachable) != 0 {
+		t.Fatalf("seedNearbyBlockCalls = %+v, want none (a table is in range)", g.reachable)
 	}
 }
 
@@ -155,8 +163,8 @@ func TestGapFillSeedsAMissingNonBuriedMineTarget(t *testing.T) {
 	g := &gapAgent{fakeAgent: newFakeAgent(0, 0, 0)}
 	env := newGapEnv(t, g, gapConfig(true, producible("minecraft:sand")))
 	activate(t, env, rlenv.TaskOverride{MineTargetBlock: "minecraft:sand", MineSearchRadius: 16})
-	if len(g.seedNearbyBlockCalls) != 1 || g.seedNearbyBlockCalls[0].blockName != "minecraft:sand" || g.seedNearbyBlockCalls[0].radius != 16 {
-		t.Fatalf("seedNearbyBlockCalls = %+v, want one sand block within 16", g.seedNearbyBlockCalls)
+	if len(g.reachable) != 1 || g.reachable[0].blockName != "minecraft:sand" || g.reachable[0].radius != 16 {
+		t.Fatalf("seedNearbyBlockCalls = %+v, want one sand block within 16", g.reachable)
 	}
 }
 
@@ -164,7 +172,7 @@ func TestGapFillOffChangesNothing(t *testing.T) {
 	g := &gapAgent{fakeAgent: newFakeAgent(0, 0, 0), needsTable: map[string]bool{"minecraft:bowl": true}}
 	env := newGapEnv(t, g, gapConfig(false, nil))
 	activate(t, env, rlenv.TaskOverride{CraftTargetItem: "minecraft:bowl", MineRequiredTool: "minecraft:netherite_pickaxe"})
-	if len(g.grants) != 0 || len(g.seedNearbyBlockCalls) != 0 {
-		t.Fatalf("with SubgoalGapFill off: grants %+v, seeds %+v, want none", g.grants, g.seedNearbyBlockCalls)
+	if len(g.grants) != 0 || len(g.reachable) != 0 {
+		t.Fatalf("with SubgoalGapFill off: grants %+v, seeds %+v, want none", g.grants, g.reachable)
 	}
 }
