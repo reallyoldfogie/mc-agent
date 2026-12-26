@@ -96,10 +96,40 @@ func (a *agent) OpenContainer(pos models.V3, face models.BlockFace, timeout time
 	}
 
 	face = a.chooseOpenFace(pos, face)
+	center := models.V3{X: math.Floor(pos.X) + 0.5, Y: math.Floor(pos.Y) + 0.5, Z: math.Floor(pos.Z) + 0.5}
+	return a.openContainerAimed(pos, face, center, timeout, cursorX, cursorY, cursorZ)
+}
+
+// openContainerAimed looks at lookAt (a point on the clicked face) and
+// opens the container at pos via face. OpenContainerAt passes the visible
+// hit point it computed the cursor from, so look, face and cursor agree.
+func (a *agent) openContainerAimed(pos models.V3, face models.BlockFace, lookAt models.V3, timeout time.Duration, cursorX, cursorY, cursorZ float32) (byte, error) {
+	ch := a.containerHelper
+	if ch == nil {
+		return 0, fmt.Errorf("container helper not initialized")
+	}
+	moveExec := a.moveExec
+	if moveExec == nil {
+		return 0, fmt.Errorf("movement executor not initialized")
+	}
+
+	// A sneaking player holding anything doesn't use the block it clicks:
+	// vanilla's ServerPlayerGameMode.useItemOn skips the block when
+	// isSecondaryUseActive() and either hand is non-empty, and replies
+	// with nothing, so the open just times out. The RL policy sneaks
+	// freely (startsneakquiet) with a pickaxe in hand; found live
+	// 2026-12-25: 58% of crafting-table opens while the policy's last
+	// sneak action was "start" timed out, vs 24% otherwise. Stand up for
+	// the click and restore the sneak afterwards, as a player would.
+	if a.IsSneaking() {
+		if err := a.StopSneaking(); err == nil {
+			defer func() { _ = a.StartSneaking() }()
+		}
+	}
 
 	// Look at the container before opening
-	a.logf("[Agent %s] Looking at container at (%.1f, %.1f, %.1f)", a.cfg.Name, pos.X, pos.Y, pos.Z)
-	if err := moveExec.LookAt(pos.X, pos.Y, pos.Z, true); err != nil {
+	a.logf("[Agent %s] Looking at container at (%.2f, %.2f, %.2f)", a.cfg.Name, lookAt.X, lookAt.Y, lookAt.Z)
+	if err := moveExec.LookAt(lookAt.X, lookAt.Y, lookAt.Z, true); err != nil {
 		return 0, fmt.Errorf("look at container: %w", err)
 	}
 
@@ -146,33 +176,35 @@ func (a *agent) chooseOpenFace(pos models.V3, fallback models.BlockFace) models.
 	if !ok {
 		return fallback
 	}
-	centerX := math.Floor(pos.X) + 0.5
-	centerY := math.Floor(pos.Y) + 0.5
-	centerZ := math.Floor(pos.Z) + 0.5
-	dx := centerX - botPos.X
-	dy := centerY - botPos.Y
-	dz := centerZ - botPos.Z
+	return nearFace(
+		math.Floor(pos.X)+0.5-botPos.X,
+		math.Floor(pos.Y)+0.5-botPos.Y,
+		math.Floor(pos.Z)+0.5-botPos.Z,
+	)
+}
 
-	absX := math.Abs(dx)
-	absY := math.Abs(dy)
-	absZ := math.Abs(dz)
-
+// nearFace returns the face of a block turned toward a viewer, given the
+// viewer->block-center offset: the one whose normal points back along the
+// dominant axis. A block east of the viewer (dx > 0) is seen on its west
+// face. (chooseOpenFace used to return the far face.)
+func nearFace(dx, dy, dz float64) models.BlockFace {
+	absX, absY, absZ := math.Abs(dx), math.Abs(dy), math.Abs(dz)
 	switch {
 	case absY >= absX && absY >= absZ:
 		if dy >= 0 {
-			return models.FaceUp
+			return models.FaceDown
 		}
-		return models.FaceDown
+		return models.FaceUp
 	case absX >= absZ:
 		if dx >= 0 {
-			return models.FaceEast
+			return models.FaceWest
 		}
-		return models.FaceWest
+		return models.FaceEast
 	default:
 		if dz >= 0 {
-			return models.FaceSouth
+			return models.FaceNorth
 		}
-		return models.FaceNorth
+		return models.FaceSouth
 	}
 }
 

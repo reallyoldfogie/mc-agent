@@ -624,12 +624,31 @@ func (a *agent) blockInteractionSetup(ctx context.Context, x, y, z float64) (hit
 }
 
 // OpenContainerAt opens a container at the specified position.
+//
+// The face, cursor and look direction all come from the same visible point
+// on a face turned toward the bot (lineOfSightFaceFrom), so the click is
+// one a real client could make. face is ignored when such a point is found;
+// it is only the fallback for OpenContainer's own face choice otherwise.
 func (a *agent) OpenContainerAt(ctx context.Context, x, y, z float64, face models.BlockFace, timeout time.Duration) (byte, error) {
-	_, _, _, _, _, _, cursorX, cursorY, cursorZ, err := a.blockInteractionSetup(ctx, x, y, z)
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	pos, _, _, ok := a.GetPosition()
+	if !ok {
+		return 0, errors.New("position not initialized")
+	}
+	visible, hit, hitFace, err := a.lineOfSightFaceFrom(ctx, pos.X, pos.Y+a.getEyeHeight(), pos.Z, x, y, z)
 	if err != nil {
 		return 0, err
 	}
-	return a.OpenContainer(models.V3{X: x, Y: y, Z: z}, models.BlockFace(face), timeout, cursorX, cursorY, cursorZ)
+	if !visible {
+		return 0, errors.New("no line of sight to block")
+	}
+	bx, by, bz := math.Floor(x), math.Floor(y), math.Floor(z)
+	cursorX := float32(clampFloat64(hit.X-bx, 0, 1))
+	cursorY := float32(clampFloat64(hit.Y-by, 0, 1))
+	cursorZ := float32(clampFloat64(hit.Z-bz, 0, 1))
+	return a.openContainerAimed(models.V3{X: x, Y: y, Z: z}, hitFace, hit, timeout, cursorX, cursorY, cursorZ)
 }
 
 // UseItemOnBlock uses the held item on a block.
@@ -1875,12 +1894,21 @@ func (a *agent) CanInteractFromPosition(ctx context.Context, fromX, fromY, fromZ
 // core - separated out so CanInteractFromPosition can evaluate LOS from an
 // arbitrary hypothetical eye position, not only the agent's current one.
 func (a *agent) hasLineOfSightForAccessFrom(ctx context.Context, ox, oy, oz, targetX, targetY, targetZ float64) (bool, float64, float64, float64, error) {
+	ok, pt, _, err := a.lineOfSightFaceFrom(ctx, ox, oy, oz, targetX, targetY, targetZ)
+	return ok, pt.X, pt.Y, pt.Z, err
+}
+
+// lineOfSightFaceFrom is hasLineOfSightForAccessFrom that also returns the
+// face the visible point lies on. Only points on faces turned toward the
+// eye are considered (see facePoint.facesEye). For an air target the face
+// is FaceUp and meaningless.
+func (a *agent) lineOfSightFaceFrom(ctx context.Context, ox, oy, oz, targetX, targetY, targetZ float64) (bool, models.V3, models.BlockFace, error) {
 	world := a.GetWorld()
 	if world == nil {
-		return false, 0, 0, 0, errors.New("world not available")
+		return false, models.V3{}, 0, errors.New("world not available")
 	}
 	if a.blockMgr == nil {
-		return false, 0, 0, 0, errors.New("block manager not available")
+		return false, models.V3{}, 0, errors.New("block manager not available")
 	}
 	// Convert target position to block coordinates using floor division to handle
 	// both integer and float inputs correctly. This ensures that:
@@ -1891,7 +1919,7 @@ func (a *agent) hasLineOfSightForAccessFrom(ctx context.Context, ox, oy, oz, tar
 	blockZ := int(math.Floor(targetZ))
 	stateID, loaded := world.GetBlockAt(float64(blockX)+0.5, float64(blockY)+0.5, float64(blockZ)+0.5)
 	if !loaded {
-		return false, 0, 0, 0, fmt.Errorf("chunk not loaded at target position")
+		return false, models.V3{}, 0, fmt.Errorf("chunk not loaded at target position")
 	}
 
 	// If target is air (stateID == 0), check LOS directly to the target point
@@ -1899,31 +1927,35 @@ func (a *agent) hasLineOfSightForAccessFrom(ctx context.Context, ox, oy, oz, tar
 	if stateID == 0 {
 		visible, err := a.hasLineOfSightForAccessToPoint(ctx, targetX, targetY, targetZ, ox, oy, oz, targetX, targetY, targetZ)
 		if err != nil {
-			return false, 0, 0, 0, err
+			return false, models.V3{}, 0, err
 		}
 		if visible {
-			return true, targetX, targetY, targetZ, nil
+			return true, models.V3{X: targetX, Y: targetY, Z: targetZ}, models.FaceUp, nil
 		}
 		a.logLineOfSightFailure(ctx, ox, oy, oz, blockX, blockY, blockZ)
-		return false, 0, 0, 0, nil
+		return false, models.V3{}, 0, nil
 	}
 
 	points := a.blockSurfaceSamplePoints(stateID, blockX, blockY, blockZ)
 	if len(points) == 0 {
 		a.logLineOfSightFailure(ctx, ox, oy, oz, blockX, blockY, blockZ)
-		return false, 0, 0, 0, nil
+		return false, models.V3{}, 0, nil
 	}
-	for _, pt := range points {
+	for _, fp := range points {
+		if !fp.facesEye(ox, oy, oz) {
+			continue
+		}
+		pt := fp.P
 		visible, err := a.hasLineOfSightForAccessToPoint(ctx, targetX, targetY, targetZ, ox, oy, oz, pt.X, pt.Y, pt.Z)
 		if err != nil {
-			return false, 0, 0, 0, err
+			return false, models.V3{}, 0, err
 		}
 		if visible {
-			return true, pt.X, pt.Y, pt.Z, nil
+			return true, pt, fp.Face, nil
 		}
 	}
 	a.logLineOfSightFailure(ctx, ox, oy, oz, blockX, blockY, blockZ)
-	return false, 0, 0, 0, nil
+	return false, models.V3{}, 0, nil
 }
 
 // logLineOfSightFailure logs a full diagnostic dump of the blocked ray —
@@ -2092,7 +2124,7 @@ func (a *agent) hasLineOfSightForAccessToPoint(ctx context.Context, targetX, tar
 	return true, nil
 }
 
-func (a *agent) blockSurfaceSamplePoints(stateID uint32, blockX, blockY, blockZ int) []models.V3 {
+func (a *agent) blockSurfaceSamplePoints(stateID uint32, blockX, blockY, blockZ int) []facePoint {
 	boxes := []models.AABB{}
 	if a.shapeMgr != nil {
 		boxes = a.shapeMgr.GetCollisionBoxes(stateID, blockX, blockY, blockZ)
@@ -2110,35 +2142,66 @@ func (a *agent) blockSurfaceSamplePoints(stateID uint32, blockX, blockY, blockZ 
 		}
 	}
 	const samplesPerAxis = 3
-	points := make([]models.V3, 0, len(boxes)*samplesPerAxis*samplesPerAxis*6)
+	points := make([]facePoint, 0, len(boxes)*samplesPerAxis*samplesPerAxis*6)
 	for _, box := range boxes {
 		points = append(points, surfacePointsForBox(box, samplesPerAxis)...)
 	}
 	return points
 }
 
-func surfacePointsForBox(box models.AABB, samples int) []models.V3 {
+// facePoint is a sample point on one face of a block's shape.
+type facePoint struct {
+	P    models.V3
+	Face models.BlockFace
+}
+
+// facesEye reports whether fp's face is turned toward an eye at (ox, oy,
+// oz) - the only faces a real client's look ray can hit first. A point on
+// a face turned away (the far side of the block) is not reachable by a
+// ray that doesn't pass through the block itself; the voxel LOS walk stops
+// at the target block, so without this check it accepted far-side points
+// (found live 2026-12-25: crafting tables opened via their far face
+// intermittently got no reply from the server).
+func (fp facePoint) facesEye(ox, oy, oz float64) bool {
+	switch fp.Face {
+	case models.FaceWest:
+		return ox < fp.P.X
+	case models.FaceEast:
+		return ox > fp.P.X
+	case models.FaceDown:
+		return oy < fp.P.Y
+	case models.FaceUp:
+		return oy > fp.P.Y
+	case models.FaceNorth:
+		return oz < fp.P.Z
+	case models.FaceSouth:
+		return oz > fp.P.Z
+	}
+	return false
+}
+
+func surfacePointsForBox(box models.AABB, samples int) []facePoint {
 	xVals := sampleAxis(box.X.Min, box.X.Max, samples)
 	yVals := sampleAxis(box.Y.Min, box.Y.Max, samples)
 	zVals := sampleAxis(box.Z.Min, box.Z.Max, samples)
 
-	points := make([]models.V3, 0, samples*samples*6)
+	points := make([]facePoint, 0, samples*samples*6)
 	for _, y := range yVals {
 		for _, z := range zVals {
-			points = append(points, models.V3{X: box.X.Min, Y: y, Z: z})
-			points = append(points, models.V3{X: box.X.Max, Y: y, Z: z})
+			points = append(points, facePoint{models.V3{X: box.X.Min, Y: y, Z: z}, models.FaceWest})
+			points = append(points, facePoint{models.V3{X: box.X.Max, Y: y, Z: z}, models.FaceEast})
 		}
 	}
 	for _, x := range xVals {
 		for _, z := range zVals {
-			points = append(points, models.V3{X: x, Y: box.Y.Min, Z: z})
-			points = append(points, models.V3{X: x, Y: box.Y.Max, Z: z})
+			points = append(points, facePoint{models.V3{X: x, Y: box.Y.Min, Z: z}, models.FaceDown})
+			points = append(points, facePoint{models.V3{X: x, Y: box.Y.Max, Z: z}, models.FaceUp})
 		}
 	}
 	for _, x := range xVals {
 		for _, y := range yVals {
-			points = append(points, models.V3{X: x, Y: y, Z: box.Z.Min})
-			points = append(points, models.V3{X: x, Y: y, Z: box.Z.Max})
+			points = append(points, facePoint{models.V3{X: x, Y: y, Z: box.Z.Min}, models.FaceNorth})
+			points = append(points, facePoint{models.V3{X: x, Y: y, Z: box.Z.Max}, models.FaceSouth})
 		}
 	}
 	return points

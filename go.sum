@@ -68,6 +68,8 @@ github.com/reallyoldfogie/cRL-go v0.22.0 h1:5R6nK/HSvhRQ9W3Ho1hRhuAREApJ20BsDJNQ
 github.com/reallyoldfogie/cRL-go v0.22.0/go.mod h1:c6lzmi43NkPlydZ68j6bjKQQdxG3b6GLTVM4HCbt/Dg=
 github.com/reallyoldfogie/mc-bot-go v0.2.11 h1:LUU6CIUefu6RMCMHP0ENKOYHG0DwGPYeKJfghVh603Q=
 github.com/reallyoldfogie/mc-bot-go v0.2.11/go.mod h1:a1PEyOa8tw4vgLPQHSKKYUkQmyxNV5Btdt9e+UVuDgA=
+github.com/reallyoldfogie/mc-bot-go v0.2.12 h1:G0T9sp+aseibvDAx3vpFtx4E4GMz0GZKo/7IRJHbhyc=
+github.com/reallyoldfogie/mc-bot-go v0.2.12/go.mod h1:a1PEyOa8tw4vgLPQHSKKYUkQmyxNV5Btdt9e+UVuDgA=
 github.com/reallyoldfogie/mc-client-test-go v0.3.0 h1:e2TeEAxjQRZyGTD8sFEX2SxDhXeqi4r7Sihb0VTqGbY=
 github.com/reallyoldfogie/mc-client-test-go v0.3.0/go.mod h1:dL6Ts3HmHcQLJ733f7xwAeWIuR7pHhBgSxrYBl7KFHU=
 github.com/reallyoldfogie/mc-data-gen/loader v0.0.4 h1:UfLayatot4n1EhW6MKbm9vouHg9/QUsToXcExea9HFI=

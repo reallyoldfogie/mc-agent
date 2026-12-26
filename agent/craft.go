@@ -767,6 +767,7 @@ func (a *agent) executeCraft(ctx context.Context, itemName string, recipe crafti
 
 	result, ok := a.waitForCraftOutput(ctx, layout, craftOutputTimeout)
 	if !ok {
+		a.logCraftGrid(itemName, layout)
 		return fmt.Errorf("craft %s: grid did not produce a result (ingredients may not actually match the recipe)", itemName)
 	}
 	if err := a.ShiftClickSlot(layout.outputSlot, result); err != nil {
@@ -954,4 +955,30 @@ func (a *agent) Craftable(itemName string) bool {
 		}
 	}
 	return true
+}
+
+// logCraftGrid logs the window's grid and output slots as this bot sees
+// them, for diagnosing "grid did not produce a result" (2026-12-25: bowl
+// crafts in a freshly placed table failed this way repeatedly).
+func (a *agent) logCraftGrid(itemName string, layout craftWindowLayout) {
+	slots, err := a.craftWindowSlots(layout)
+	if err != nil {
+		a.logf("[Agent %s] craft %s: no result; grid unreadable: %v", a.cfg.Name, itemName, err)
+		return
+	}
+	var b strings.Builder
+	n := layout.gridWidth * layout.gridHeight
+	for i := 0; i < n; i++ {
+		idx := int(layout.gridSlotStart) + i
+		if idx >= len(slots) {
+			break
+		}
+		st := itemStackFromScreenSlot(slots[idx])
+		fmt.Fprintf(&b, " %d:%d", st.ItemID, st.Count)
+	}
+	out := models.ItemStack{}
+	if int(layout.outputSlot) < len(slots) {
+		out = itemStackFromScreenSlot(slots[layout.outputSlot])
+	}
+	a.logf("[Agent %s] craft %s: no result; window %d grid (id:count)%s output %d:%d", a.cfg.Name, itemName, layout.windowID, b.String(), out.ItemID, out.Count)
 }
