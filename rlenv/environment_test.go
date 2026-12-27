@@ -5592,3 +5592,34 @@ func TestStepLodestoneTargetDxIsScaledWhenNormalized(t *testing.T) {
 		t.Fatalf("lodestoneDx (normalized) = %v, want 1 (16 / obsDistanceScale)", got)
 	}
 }
+
+// rememberedTableAgent finds a table only the way the live agent's
+// CraftingTableInRange does for one out of sight.
+type rememberedTableAgent struct {
+	*fakeAgent
+	inRange bool
+}
+
+func (r *rememberedTableAgent) CraftingTableInRange(_ context.Context, _ int) bool { return r.inRange }
+
+// A bot down its own shaft can't see the table it just used; craftReady
+// must follow the agent's CraftingTableInRange (remembered tables count),
+// not sight alone (found live 2026-12-26).
+func TestCraftReadyCountsARememberedTable(t *testing.T) {
+	agent := &rememberedTableAgent{fakeAgent: newFakeAgent(0, 0, 0), inRange: true}
+	agent.setCraftTarget("minecraft:bowl", true, 0)
+	cfg := testConfig()
+	cfg.CraftTargetItem = "minecraft:bowl"
+	cfg.CraftSearchRadius = 8
+	env, err := rlenv.New(agent, actions.NewRegistry(), cfg)
+	if err != nil {
+		t.Fatalf("rlenv.New: %v", err)
+	}
+	obs, err := env.Reset(context.Background())
+	if err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if obs.Values[13] != 1 || !env.ActionMask()[rlenv.ActionCraft] {
+		t.Fatalf("craft not ready/legal with a remembered table in range: obs=%v mask=%v", obs.Values[13], env.ActionMask()[rlenv.ActionCraft])
+	}
+}

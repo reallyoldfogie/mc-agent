@@ -575,7 +575,7 @@ const craftTableOpenTimeout = 5 * time.Second
 // rather than placing one from inventory, even if the agent is carrying one
 // (see docs/plans/CRAFTING_TABLE_3X3_PLAN.md's cross-cutting notes).
 func (a *agent) openCraftingTable(ctx context.Context) (craftWindowLayout, error) {
-	x, y, z, found, err := a.FindVisibleBlock(ctx, "minecraft:crafting_table", craftTableSearchRadius)
+	x, y, z, found, err := a.findCraftingTable(ctx, craftTableSearchRadius)
 	if err != nil {
 		return craftWindowLayout{}, fmt.Errorf("find crafting table: %w", err)
 	}
@@ -607,6 +607,42 @@ func (a *agent) openCraftingTable(ctx context.Context) (craftWindowLayout, error
 
 	return a.openCraftingTableAt(ctx, x, y, z)
 }
+
+// findCraftingTable finds a crafting table within radius blocks: one in
+// sight first, else the nearest one world memory remembers, if the loaded
+// world still shows a crafting table there. Sight alone missed tables the
+// bot had just used (found live 2026-12-26: a bot 7 blocks down its own
+// dig shaft, 14 blocks from the table it crafted at a minute earlier, got
+// "no crafting table found" on 30 craft attempts in 2 seconds). The caller
+// walks to the table with ApproachBlock either way.
+func (a *agent) findCraftingTable(ctx context.Context, radius int) (x, y, z float64, found bool, err error) {
+	x, y, z, found, err = a.FindVisibleBlock(ctx, craftingTableBlockName, radius)
+	if err != nil || found {
+		return x, y, z, found, err
+	}
+	pos, ok, _ := a.NearestRememberedBlock(craftingTableBlockName)
+	if !ok {
+		return 0, 0, 0, false, nil
+	}
+	me, ok := a.GetPositionSimple()
+	if !ok || me.DistanceTo(models.V3{X: pos.X + 0.5, Y: pos.Y + 0.5, Z: pos.Z + 0.5}) > float64(radius) {
+		return 0, 0, 0, false, nil
+	}
+	if a.BlockNameAt(int(pos.X), int(pos.Y), int(pos.Z)) != craftingTableBlockName {
+		return 0, 0, 0, false, nil
+	}
+	return pos.X, pos.Y, pos.Z, true, nil
+}
+
+// CraftingTableInRange reports whether findCraftingTable finds a table
+// within radius - rlenv's craftReady observation bit, so it agrees with
+// what the craft action can actually reach.
+func (a *agent) CraftingTableInRange(ctx context.Context, radius int) bool {
+	_, _, _, found, err := a.findCraftingTable(ctx, radius)
+	return err == nil && found
+}
+
+const craftingTableBlockName = "minecraft:crafting_table"
 
 // openCraftingTableAt opens the table at (x, y, z) and returns its layout.
 func (a *agent) openCraftingTableAt(ctx context.Context, x, y, z float64) (craftWindowLayout, error) {

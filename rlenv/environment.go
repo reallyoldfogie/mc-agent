@@ -1232,8 +1232,20 @@ func (e *Environment) craftReadyNow(ctx context.Context) bool {
 	// the step: the next step searches again, and mining's equivalent
 	// (refreshMineTarget) only fails on errors that mean the world isn't
 	// ready, which Reset and Step have already surfaced by this point.
+	if r, ok := e.agent.(CraftingTableRangeAgent); ok {
+		return r.CraftingTableInRange(ctx, e.cfg.CraftSearchRadius)
+	}
 	_, _, _, found, err := e.agent.FindVisibleBlock(ctx, craftingTableBlock, e.cfg.CraftSearchRadius)
 	return err == nil && found
+}
+
+// CraftingTableRangeAgent is an Agent that can also find a crafting table
+// out of sight (one it remembers and the loaded world still shows), the
+// same way its craft action does - so craftReady doesn't read false for a
+// bot down a shaft beside the table it just used. Optional: a plain Agent
+// falls back to FindVisibleBlock.
+type CraftingTableRangeAgent interface {
+	CraftingTableInRange(ctx context.Context, radius int) bool
 }
 
 // craftingTableBlock is the block Config.CraftSearchRadius looks for.

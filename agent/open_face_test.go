@@ -5,6 +5,7 @@ import (
 
 	"github.com/reallyoldfogie/mc-agent/models"
 	"github.com/reallyoldfogie/mc-agent/movement"
+	"github.com/reallyoldfogie/mc-agent/rlenv"
 )
 
 // TestSurfacePointsOnlyFaceTheEye guards the 2026-12-25 fix: a crafting
@@ -55,3 +56,6 @@ func TestChooseOpenFacePicksTheNearFace(t *testing.T) {
 // openContainerAimed finds the standing-sneak stance through this method by
 // type assertion; a rename would silently bring back sneak-suppressed opens.
 var _ interface{ StandingSneakRequested() bool } = (*movement.PhysicsMovementExecutor)(nil)
+
+// rlenv's craftReady reaches findCraftingTable through this optional interface.
+var _ rlenv.CraftingTableRangeAgent = (*agent)(nil)
