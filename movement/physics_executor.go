@@ -1075,6 +1075,12 @@ func (pe *PhysicsMovementExecutor) standingSneakRequested() bool {
 	return pe.standingSneak.Load()
 }
 
+// StandingSneakRequested is standingSneakRequested for callers that must
+// lift the stance briefly and restore it (agent.openContainerAimed).
+func (pe *PhysicsMovementExecutor) StandingSneakRequested() bool {
+	return pe.standingSneakRequested()
+}
+
 // HandleServerCorrection updates physics state from server position correction.
 // This should be called when receiving ClientboundPosition packets from the server.
 func (pe *PhysicsMovementExecutor) HandleServerCorrection(x, y, z float64, yaw, pitch float64, onGround bool) {

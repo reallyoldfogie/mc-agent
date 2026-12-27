@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/reallyoldfogie/mc-agent/models"
+	"github.com/reallyoldfogie/mc-agent/movement"
 )
 
 // TestSurfacePointsOnlyFaceTheEye guards the 2026-12-25 fix: a crafting
@@ -50,3 +51,7 @@ func TestChooseOpenFacePicksTheNearFace(t *testing.T) {
 		}
 	}
 }
+
+// openContainerAimed finds the standing-sneak stance through this method by
+// type assertion; a rename would silently bring back sneak-suppressed opens.
+var _ interface{ StandingSneakRequested() bool } = (*movement.PhysicsMovementExecutor)(nil)

@@ -121,10 +121,30 @@ func (a *agent) openContainerAimed(pos models.V3, face models.BlockFace, lookAt 
 	// 2026-12-25: 58% of crafting-table opens while the policy's last
 	// sneak action was "start" timed out, vs 24% otherwise. Stand up for
 	// the click and restore the sneak afterwards, as a player would.
-	if a.IsSneaking() {
-		if err := a.StopSneaking(); err == nil {
-			defer func() { _ = a.StartSneaking() }()
+	//
+	// The policy's sneak is a standing-sneak stance, which the physics loop
+	// re-asserts on every idle tick, so StopSneaking alone was undone 50ms
+	// later, before the click went out (found live 2026-12-26: a sneaking
+	// bot timed out on 4 opens in a row of a reachable table). Lift the
+	// stance too for the click.
+	standing := false
+	if sr, ok := moveExec.(interface{ StandingSneakRequested() bool }); ok {
+		standing = sr.StandingSneakRequested()
+	}
+	sneaking := a.IsSneaking()
+	if standing || sneaking {
+		if standing {
+			moveExec.SetStandingSneak(false)
 		}
+		_ = a.StopSneaking()
+		defer func() {
+			if standing {
+				moveExec.SetStandingSneak(true)
+			}
+			if sneaking || standing {
+				_ = a.StartSneaking()
+			}
+		}()
 	}
 
 	// Look at the container before opening
