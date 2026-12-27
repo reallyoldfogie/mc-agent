@@ -97,8 +97,9 @@ func TestObservationSizeAndActionSpace(t *testing.T) {
 	// layout. This exact value is also what makes cmd/rl-train's
 	// EnvironmentID ("mc-agent-rlenv:actions=%d:obs=%d") automatically
 	// reject an old checkpoint trained against a shorter observation.
-	if got := env.ObservationSize(); got != 135+inventoryobs.ObservationSize {
-		t.Fatalf("ObservationSize() = %d, want %d", got, 135+inventoryobs.ObservationSize)
+	// Then the tail: the 12-feature episode-goal block (docs/plans/37 M9).
+	if got, want := env.ObservationSize(), 135+inventoryobs.ObservationSize+12; got != want {
+		t.Fatalf("ObservationSize() = %d, want %d", got, want)
 	}
 	if got := env.ActionSpace(); got != rlenv.NumActions {
 		t.Fatalf("ActionSpace() = %d, want %d", got, rlenv.NumActions)

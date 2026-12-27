@@ -1198,6 +1198,13 @@ type TaskOverride struct {
 	// SubgoalControlled is Config.SubgoalControlled for this episode.
 	SubgoalControlled bool
 
+	// EpisodeGoal marks a BeginSubgoalActivation override as the episode
+	// goal itself (Environment.GoalOverride): the activation reuses
+	// Reset's target, its success ends the episode, and its rewards count
+	// toward TaskReward. See episode_goal.go. Ignored by Reset and
+	// ApplyTaskOverride.
+	EpisodeGoal bool
+
 	// TrialSpawnerSearchRadius is Config.TrialSpawnerSearchRadius for
 	// this episode.
 	TrialSpawnerSearchRadius int

@@ -24,7 +24,7 @@ require (
 	github.com/moby/moby/client v0.2.1
 	github.com/ollama/ollama v0.40.8
 	github.com/pkg/errors v0.9.1
-	github.com/reallyoldfogie/cRL-go v0.22.0
+	github.com/reallyoldfogie/cRL-go v0.23.0
 	github.com/reallyoldfogie/mc-bot-go v0.2.13
 	github.com/reallyoldfogie/mc-client-test-go v0.3.0
 	github.com/reallyoldfogie/mc-data-gen/loader v0.0.5

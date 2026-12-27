@@ -39,8 +39,8 @@ func TestInventoryBlockAppendedAtFlagIndex(t *testing.T) {
 	if len(obs.Values) != env.ObservationSize() || agent.calls == 0 {
 		t.Fatalf("len = %d, calls = %d", len(obs.Values), agent.calls)
 	}
-	if obs.Values[rlenv.InventoryFlagIndex-1] == 0.5 || obs.Values[rlenv.InventoryFlagIndex] != 0.5 || obs.Values[len(obs.Values)-1] != 0.5 {
-		t.Fatal("inventory block not at indices InventoryFlagIndex..end")
+	if obs.Values[rlenv.InventoryFlagIndex-1] == 0.5 || obs.Values[rlenv.InventoryFlagIndex] != 0.5 || obs.Values[rlenv.TailObservationIndex-1] != 0.5 || obs.Values[rlenv.TailObservationIndex] == 0.5 {
+		t.Fatal("inventory block not at indices InventoryFlagIndex..TailObservationIndex")
 	}
 
 	plain := newTestEnvironment(t, newFakeAgent(0, 0, 0), testConfig())

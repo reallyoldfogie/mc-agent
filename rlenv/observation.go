@@ -763,7 +763,7 @@ const TailObservationIndex = InventoryFlagIndex + inventoryobs.ObservationSize
 // tailObservationSize is the number of features after the inventory
 // block (Environment.tailObservation). Grow it - never the head - when
 // adding a feature.
-const tailObservationSize = 0
+const tailObservationSize = goalObservationSize
 
 // InventoryObservationLayout describes the inventory block for cRL-go's
 // slot encoder (actorcritic.InputLayout). Trainers pass it to

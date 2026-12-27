@@ -291,8 +291,13 @@ func (e *Environment) BeginSubgoalActivation(ctx context.Context, override TaskO
 	e.resetActivationState(x, y, z)
 	e.chainState.minedBuried = false
 	e.lastSubgoalTermination = ""
+	e.goal.active = override.EpisodeGoal && e.goal.have
 
-	if sx, sy, sz, seeded := e.lookupSubgoalSeed(); seeded && e.seedAtGoal() {
+	if e.goal.active && e.goal.targetKnown {
+		// The goal keeps Reset's target (a goto goal is one fixed place;
+		// a seeded goal's features are there).
+		e.targetX, e.targetY, e.targetZ = e.goal.targetX, e.goal.targetY, e.goal.targetZ
+	} else if sx, sy, sz, seeded := e.lookupSubgoalSeed(); seeded && e.seedAtGoal() {
 		e.targetX, e.targetY, e.targetZ = sx, sy, sz
 	} else {
 		if e.seedAtGoal() {

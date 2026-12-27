@@ -51,6 +51,9 @@ type Environment struct {
 	// lastSubgoalTermination is the reason the active subgoal terminated on
 	// the most recent Step ("" if it didn't) - see SubgoalTermination.
 	lastSubgoalTermination string
+	// goal is the episode goal (episode_goal.go): the task Reset drew,
+	// kept across subgoal activations.
+	goal episodeGoal
 	// subgoalSeeds records where Reset seeded each Config.SubgoalSeedSelector
 	// task's world features this episode (plus the base task's own, when it
 	// seeds at its goal), keyed by subgoalSeedKey, so BeginSubgoalActivation
@@ -874,9 +877,11 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	// own doc comment.
 	skipResetJitter := false
 
+	e.recordEpisodeGoal(TaskOverride{}, false)
 	if e.cfg.TaskSelector != nil {
 		override := e.cfg.TaskSelector(episodeIndex, e.rng)
 		e.ApplyTaskOverride(override)
+		e.recordEpisodeGoal(override, true)
 		if override.ResetOrigin != nil {
 			activeResetOrigin = override.ResetOrigin
 		}
@@ -973,6 +978,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 		return rl.Observation{}, err
 	}
 	e.targetX, e.targetY, e.targetZ = tx, ty, tz
+	e.recordGoalTarget()
 
 	resetGoalX, resetGoalY, resetGoalZ := e.currentGoToTarget()
 	e.prevDistance = distance3(x, y, z, resetGoalX, resetGoalY, resetGoalZ)
@@ -1091,7 +1097,7 @@ func (e *Environment) appendInventoryObservation(obs rl.Observation) rl.Observat
 // tailObservationSize of them. Empty until the first such feature: add it
 // here (and bump tailObservationSize), never to buildObservation's head.
 func (e *Environment) tailObservation() []float32 {
-	return nil
+	return e.goalObservation()
 }
 
 // resolveGoToTarget computes the goto target for the active task (e.cfg's
@@ -4197,6 +4203,17 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	if done {
 		doneReason = "reward"
 	}
+	// helperTaskReward is this step's TaskReward while a helper subgoal is
+	// active (episode_goal.go): the time, damage and death terms only -
+	// computeReward without distance shaping, and none of the bonuses
+	// added below.
+	helperTaskReward, _ := computeReward(stepOutcome{
+		timePenalty:       e.cfg.TimePenalty,
+		prevHealth:        e.prevHealth,
+		newHealth:         newHealth,
+		healthKnownBefore: e.prevHealthKnown,
+		healthKnownAfter:  newHealthKnown,
+	})
 	// subgoalTermination is set by the SubgoalControlled branches below
 	// when the active subgoal's task succeeds this step - see
 	// SubgoalTermination.
@@ -4699,10 +4716,21 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		done = true
 		doneReason = "step_timeout"
 	}
+	// The goal's own task succeeding ends the episode, as it would a flat
+	// one; a helper subgoal's success only re-decides (episode_goal.go).
+	if !done && subgoalTermination != "" && e.goalPursued() {
+		done = true
+		doneReason = subgoalTermination
+		subgoalTermination = ""
+	}
 	if done {
 		e.lastDoneReason = doneReason
 	} else {
 		e.lastSubgoalTermination = subgoalTermination
+	}
+	e.goal.lastTaskReward = reward
+	if e.helperActive() {
+		e.goal.lastTaskReward = helperTaskReward
 	}
 
 	return rl.StepResult{Observation: obs, Reward: reward, Done: done}, nil
