@@ -811,17 +811,20 @@ func (a *agent) executeCraft(ctx context.Context, itemName string, recipe crafti
 		}
 	}
 
-	result, ok := a.waitForCraftOutput(ctx, layout, craftOutputTimeout)
+	result, ok := a.waitForCraftOutput(ctx, layout, itemName, craftOutputTimeout)
 	if !ok {
 		a.logCraftGrid(itemName, layout)
+		// The grid can match a different recipe than the one asked for if a
+		// placement went astray (2 planks of a chest make a pressure plate).
+		// Collecting that would waste the ingredients and never confirm.
+		if !result.IsEmpty() {
+			got := a.itemNameByID(int32(result.ItemID))
+			if got == "" {
+				got = fmt.Sprintf("item id %d", result.ItemID)
+			}
+			return fmt.Errorf("craft %s: grid produced %s instead", itemName, got)
+		}
 		return fmt.Errorf("craft %s: grid did not produce a result (ingredients may not actually match the recipe)", itemName)
-	}
-	// The grid can match a different recipe than the one asked for if a
-	// placement went astray (2 planks of a chest make a pressure plate).
-	// Collecting that would waste the ingredients and never confirm.
-	if got := a.itemNameByID(int32(result.ItemID)); got != "" && got != normalizeItemName(itemName) {
-		a.logCraftGrid(itemName, layout)
-		return fmt.Errorf("craft %s: grid produced %s instead", itemName, got)
 	}
 	if err := a.ShiftClickSlot(layout.outputSlot, result); err != nil {
 		return fmt.Errorf("collect crafted %s: %w", itemName, err)
@@ -883,7 +886,7 @@ func (a *agent) placeCraftIngredient(ctx context.Context, gridSlot int16, layout
 			}
 			srcItem := itemStackFromScreenSlot(slots[srcSlot])
 			destItem := itemStackFromScreenSlot(slots[gridSlot])
-			if err := a.MoveSingle(int16(srcSlot), gridSlot, srcItem, destItem); err != nil {
+			if err := a.placeOneAcknowledged(ctx, int16(srcSlot), gridSlot, srcItem, destItem); err != nil {
 				return fmt.Errorf("place %s: %w", candidate, err)
 			}
 			return nil
@@ -903,28 +906,135 @@ func (a *agent) placeCraftIngredient(ctx context.Context, gridSlot int16, layout
 }
 
 // waitForCraftOutput polls layout's output slot (in layout's window - see
-// craftWindowSlots) until it becomes non-empty or timeout elapses. Doesn't
-// check the item matches the expected recipe result: the result slot in a
-// real crafting UI only ever shows a valid output for the grid's current
-// contents (or stays empty), so "non-empty" is already a sufficient,
-// simpler signal than resolving an item name back to an ID just to compare.
-func (a *agent) waitForCraftOutput(ctx context.Context, layout craftWindowLayout, timeout time.Duration) (models.ItemStack, bool) {
+// craftWindowSlots) until it holds itemName or timeout elapses. ok is false
+// on timeout; result is then whatever the slot last held (empty if
+// nothing), so the caller can tell "wrong recipe" from "no recipe".
+//
+// It must wait for the expected item, not just any item: only the server
+// fills the result slot, once per grid change, so mid-craft it can still
+// show the result of a partly filled grid. Found live 2026-12-27: four
+// planks for a crafting table were placed, but the slot still held the
+// oak_button the server sent for the first plank, and the craft was
+// abandoned 3 ms before the rest of the server's replies arrived.
+func (a *agent) waitForCraftOutput(ctx context.Context, layout craftWindowLayout, itemName string, timeout time.Duration) (models.ItemStack, bool) {
+	want := normalizeItemName(itemName)
 	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	var last models.ItemStack
+	for {
 		if slots, err := a.craftWindowSlots(layout); err == nil {
 			outputSlot := layout.outputSlot
-			if int(outputSlot) < len(slots) && slots[outputSlot].Count > 0 {
-				return itemStackFromScreenSlot(slots[outputSlot]), true
+			if int(outputSlot) < len(slots) {
+				last = models.ItemStack{}
+				if slots[outputSlot].Count > 0 {
+					last = itemStackFromScreenSlot(slots[outputSlot])
+					// An item manager that can't name the id can't
+					// tell right from wrong either; take what's there.
+					if got := a.itemNameByID(last.ItemID); got == "" || got == want {
+						return last, true
+					}
+				}
 			}
+		}
+		if !time.Now().Before(deadline) {
+			return last, false
 		}
 		select {
 		case <-ctx.Done():
-			return models.ItemStack{}, false
-		case <-time.After(100 * time.Millisecond):
+			return last, false
+		case <-time.After(craftOutputPollInterval):
 		}
 	}
-	return models.ItemStack{}, false
 }
+
+// craftOutputPollInterval is how often waitForCraftOutput re-reads the
+// result slot.
+const craftOutputPollInterval = 20 * time.Millisecond
+
+// craftPlacementAckTimeout bounds placeOneAcknowledged's wait for the
+// server's reply to a grid placement. Generous because the server has
+// fallen several seconds behind under load (7.3 s on 2026-12-27).
+const craftPlacementAckTimeout = 10 * time.Second
+
+// placeOneAcknowledged moves one unit from srcSlot into gridSlot of the
+// open crafting window, waiting for the server to answer the placement
+// before returning anything left on the cursor to srcSlot.
+//
+// The click that changes the grid is the only one in the sequence with a
+// guaranteed reply: vanilla re-sends the result slot, with a new stateId,
+// on every grid change (CraftingMenu.slotChangedCraftingGrid), while a
+// click the client predicted correctly gets no reply at all. Sending the
+// next click before that reply lands declares a stale stateId, so the
+// server answers it with a full resync that overwrites the bot's
+// predictions mid-craft (MoveSingle's pickup/place/return burst did this
+// on every placement). Waiting also means the result slot is current by
+// the time the last placement returns.
+//
+// Any server inventory update counts as the reply, so an unrelated one
+// (an item picked up off the ground) can end the wait early; the result
+// check in executeCraft still guards the outcome.
+func (a *agent) placeOneAcknowledged(ctx context.Context, srcSlot, gridSlot int16, srcItem, destItem models.ItemStack) error {
+	if a.invMgr == nil {
+		return fmt.Errorf("inventory manager not initialized")
+	}
+	if srcItem.IsEmpty() {
+		return fmt.Errorf("source slot %d is empty", srcSlot)
+	}
+	if err := a.LeftClickSlot(srcSlot, srcItem); err != nil {
+		return fmt.Errorf("pick up slot %d: %w", srcSlot, err)
+	}
+	before, versioned := a.serverUpdateVersion()
+	if err := a.RightClickSlot(gridSlot, destItem); err != nil {
+		return fmt.Errorf("place into slot %d: %w", gridSlot, err)
+	}
+	if versioned {
+		if err := a.awaitServerUpdateAfter(ctx, before, craftPlacementAckTimeout); err != nil {
+			return fmt.Errorf("placement into slot %d: %w", gridSlot, err)
+		}
+	}
+	if !a.invMgr.GetCursorItem().IsEmpty() {
+		if err := a.LeftClickSlot(srcSlot, models.ItemStack{}); err != nil {
+			return fmt.Errorf("return remainder to slot %d: %w", srcSlot, err)
+		}
+	}
+	return nil
+}
+
+// serverUpdateVersion reads mc-bot-go's count of inventory/window updates
+// received from the server. ok is false for a screen manager that doesn't
+// count them.
+func (a *agent) serverUpdateVersion() (int64, bool) {
+	a.containerSubsystemMu.RLock()
+	sm := a.screenMgr
+	a.containerSubsystemMu.RUnlock()
+	v, ok := sm.(interface{ ServerUpdateVersion() int64 })
+	if !ok {
+		return 0, false
+	}
+	return v.ServerUpdateVersion(), true
+}
+
+// awaitServerUpdateAfter waits until the server has sent an inventory or
+// window update since serverUpdateVersion returned before.
+func (a *agent) awaitServerUpdateAfter(ctx context.Context, before int64, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if v, _ := a.serverUpdateVersion(); v > before {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("server did not answer within %s", timeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(craftPlacementAckPollInterval):
+		}
+	}
+}
+
+// craftPlacementAckPollInterval is how often awaitServerUpdateAfter checks
+// for the server's reply.
+const craftPlacementAckPollInterval = 5 * time.Millisecond
 
 // InventoryCount returns how many units of itemName the player currently
 // holds in the main inventory + hotbar (window 0, slots
