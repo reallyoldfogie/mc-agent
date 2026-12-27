@@ -484,7 +484,7 @@ type fakeAgent struct {
 	// already serves.
 	creeperIgnited      bool
 	creeperIgnitedKnown bool
-	gunpowderHeldCount           int
+	gunpowderHeldCount  int
 
 	// Spear-charge simulation (docs/plans/RL_ACTION_SPACE_EXPANSION_III.md
 	// item 6): a single target mob type, spearTargetType, visible at

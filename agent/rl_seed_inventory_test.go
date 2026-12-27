@@ -139,8 +139,8 @@ func TestSaveInventorySnapshot_RefusesWhenPlayerIsFarFromArena(t *testing.T) {
 
 func TestSaveInventorySnapshot_CapturesItemsWhenNear(t *testing.T) {
 	rc := &inventoryRCON{
-		playerName:       "Combatant",
-		x:                1, y: 64, z: 1,
+		playerName: "Combatant",
+		x:          1, y: 64, z: 1,
 		inventoryReponse: `Combatant has the following entity data: [{Slot: 0b, id: "minecraft:iron_sword", count: 1}]`,
 	}
 	a := newInventoryRCONTestAgent(t, rc)
@@ -188,8 +188,8 @@ func TestParseEquipmentSnapshot_NoEquipmentCompoundIsNotAnError(t *testing.T) {
 
 func TestSaveInventorySnapshot_MergesEquipmentWithInventory(t *testing.T) {
 	rc := &inventoryRCON{
-		playerName:       "Combatant",
-		x:                1, y: 64, z: 1,
+		playerName: "Combatant",
+		x:          1, y: 64, z: 1,
 		inventoryReponse: `Combatant has the following entity data: [{Slot: 0b, id: "minecraft:iron_sword", count: 1}]`,
 		equipmentReponse: `Combatant has the following entity data: {head: {count: 1, id: "minecraft:diamond_helmet"}}`,
 	}

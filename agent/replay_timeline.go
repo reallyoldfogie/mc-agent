@@ -22,15 +22,15 @@ type timelinesFile map[string][]timelineTrack
 
 // timelineTrack represents one track (e.g. time-remap or camera path).
 type timelineTrack struct {
-	Keyframes     []timelineKeyframe    `json:"keyframes"`
-	Segments      []int                 `json:"segments"`
+	Keyframes     []timelineKeyframe     `json:"keyframes"`
+	Segments      []int                  `json:"segments"`
 	Interpolators []timelineInterpolator `json:"interpolators"`
 }
 
 // timelineKeyframe is a single keyframe in a track.
 type timelineKeyframe struct {
-	Time       int                `json:"time"`
-	Properties map[string]any     `json:"properties"`
+	Time       int            `json:"time"`
+	Properties map[string]any `json:"properties"`
 }
 
 // timelineInterpolator describes how to blend between keyframes.

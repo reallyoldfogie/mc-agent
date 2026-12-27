@@ -152,4 +152,3 @@ func TestSetblockCommand_NoNBTWhenAbsent(t *testing.T) {
 		t.Errorf("SetblockCommand(no block entity) = %q, want %q", got, want)
 	}
 }
-
