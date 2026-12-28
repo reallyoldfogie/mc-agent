@@ -226,8 +226,10 @@ func (a *agent) ClearAir(ctx context.Context, x1, y1, z1, x2, y2, z2 int) error 
 // again. The box (source, same as destination since they're equal in
 // size) must stay under vanilla's 32,768-block fill limit, same as
 // ClearAir. Training convenience only, same scope note as ClearAir;
-// requires RCON. A source or destination that isn't loaded is a harmless
-// no-op on the server side.
+// requires RCON. A clone the server refuses (a source or destination
+// chunk not loaded, a too-large volume) is an error: the server answers
+// with text rather than failing, and treating that as success once left a
+// run's resets doing nothing for hours (an unloaded clone template).
 func (a *agent) CloneArea(ctx context.Context, srcX1, srcY1, srcZ1, srcX2, srcY2, srcZ2, dstX1, dstY1, dstZ1 int) error {
 	if a.cfg.RCON == nil {
 		return fmt.Errorf("clone area: RCON not configured for this agent")
@@ -253,8 +255,7 @@ func (a *agent) CloneArea(ctx context.Context, srcX1, srcY1, srcZ1, srcX2, srcY2
 	// a genuine success - lets that be confirmed or ruled out with real
 	// data before anything here changes; this doesn't yet.
 	if !strings.Contains(resp, "Successfully cloned") {
-		a.logf("[CloneArea] non-success response for (%d,%d,%d)-(%d,%d,%d)->(%d,%d,%d): %q", srcX1, srcY1, srcZ1, srcX2, srcY2, srcZ2, dstX1, dstY1, dstZ1, resp)
-		return nil
+		return fmt.Errorf("clone refused by the server: %q", strings.TrimSpace(resp))
 	}
 	a.logf("[CloneArea] %s for (%d,%d,%d)-(%d,%d,%d)->(%d,%d,%d)", strings.TrimSpace(resp), srcX1, srcY1, srcZ1, srcX2, srcY2, srcZ2, dstX1, dstY1, dstZ1)
 	// Same reasoning as ClearAir's own wait: give this bot's own world view

@@ -227,3 +227,25 @@ func TestSeedCraftIngredients_GivesViaRCONNotPlayerCommand(t *testing.T) {
 		t.Errorf("RCON commands = %v, want at least one \"give BuriedSmoke minecraft:...\" — must give via RCON directly, never a player command first", rc.cmds)
 	}
 }
+
+// A clone the server refuses (here, an unloaded template chunk) is an
+// error, not a silent no-op: the template-less remote run's resets did
+// nothing for hours while every Reset looked fine.
+func TestCloneArea_ARefusedCloneIsAnError(t *testing.T) {
+	newAgent := func(rc *execOnlyRCON) *agent {
+		agentInt, err := New(models.AgentConfig{Version: "1.21.5", Address: "127.0.0.1:25565", RCON: rc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return agentInt.(*agent)
+	}
+	refused := &execOnlyRCON{response: "That position is not loaded"}
+	err := newAgent(refused).CloneArea(context.Background(), 0, -17, 4990, 10, 3, 5000, 0, -17, 0)
+	if err == nil || !strings.Contains(err.Error(), "not loaded") {
+		t.Fatalf("err = %v, want the server's refusal", err)
+	}
+	cloned := &execOnlyRCON{response: "Successfully cloned 2541 block(s)"}
+	if err := newAgent(cloned).CloneArea(context.Background(), 0, -17, 4990, 10, 3, 5000, 0, -17, 0); err != nil {
+		t.Fatalf("a successful clone: %v", err)
+	}
+}
