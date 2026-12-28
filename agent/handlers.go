@@ -312,6 +312,7 @@ func (a *agent) onDisconnect2(p pk.Packet) error {
 	}
 
 	a.logf("[Agent %s] Disconnected from server: %s", name, reason)
+	a.sessionEvents.disconnected(reason)
 	return nil
 }
 
@@ -2496,6 +2497,7 @@ func (a *agent) onClientboundPosition(p pk.Packet) error {
 	// logging every occurrence at Info is cheap.
 	a.logf("[onClientboundPosition] Received: teleportID=%d pos=(%.2f,%.2f,%.2f) flags=%#x mounted=%v",
 		TeleportID, X, Y, Z, Flags, a.IsMounted())
+	a.sessionEvents.positionCorrected()
 
 	if a.moveMirror != nil {
 		// First play-state packet; safe to allow replay mirror emissions now.

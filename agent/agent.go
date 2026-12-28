@@ -494,6 +494,10 @@ type agent struct {
 	criticalErrorMu sync.Mutex
 	criticalError   error
 
+	// sessionEvents counts deaths, server position corrections and the
+	// last disconnect reason (SessionEvents).
+	sessionEvents sessionEventLog
+
 	// craftingRecipesOnce/craftingRecipesCache/craftingRecipesCacheErr
 	// cache loadCraftingRecipes' result (agent/craft.go) - see that
 	// function's own doc comment for why caching it is safe.

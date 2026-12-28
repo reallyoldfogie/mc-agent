@@ -14,4 +14,6 @@ var (
 	errSeederRequiresSeedAgent         = errors.New("rlenv: Config.Seeder is set but agent does not implement SeedAgent")
 	errFarSeedRequiresFarSeedAgent     = errors.New("rlenv: a go-there-then-mine/craft episode was posed but agent does not implement FarSeedAgent")
 	errResetOriginRequiresResetAgent   = errors.New("rlenv: Config.ResetOrigin is set but agent does not implement ResetAgent")
+	errNoWorldEditsConflict            = errors.New("rlenv: Config.NoWorldEdits is set alongside settings that edit the world")
+	errNoWorldEditsResetOrigin         = errors.New("rlenv: Config.NoWorldEdits is set but this episode's TaskSelector override sets a ResetOrigin")
 )

@@ -38,6 +38,7 @@ func (a *agent) HandleDeath() error { a.onDeath(); return nil }
 
 // onDisconnect handles graceful disconnect processing.
 func (a *agent) onDisconnect(reason string) {
+	a.sessionEvents.disconnected(reason)
 	a.cancelNavigation()
 	a.logf("Disconnected: %s", reason)
 }
@@ -65,6 +66,7 @@ func (a *agent) getRespawner() models.Respawner {
 
 // onDeath handles player death events.
 func (a *agent) onDeath() {
+	a.sessionEvents.died()
 	a.cancelNavigation()
 	a.logf("Died and respawn scheduled")
 	// Pause physics position updates while dead to prevent corrupting server-side playerdata

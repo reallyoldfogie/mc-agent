@@ -883,6 +883,9 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 		e.ApplyTaskOverride(override)
 		e.recordEpisodeGoal(override, true)
 		if override.ResetOrigin != nil {
+			if e.cfg.NoWorldEdits {
+				return rl.Observation{}, errNoWorldEditsResetOrigin
+			}
 			activeResetOrigin = override.ResetOrigin
 		}
 		skipAreaReset = override.SkipAreaReset
@@ -892,11 +895,16 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	e.cancelInflight()
 	e.dismountForReset()
 	e.stopSneakForReset()
-	e.clearRideVehicle(ctx, prevRideVehicleType)
-	e.clearAvoidMob(ctx, prevAvoidTargetMobType)
-	e.restoreMinedBlocks(ctx)
-	e.removeFarSeeded(ctx)
-	e.clearChainDrops(ctx)
+	if e.cfg.NoWorldEdits {
+		// Nothing was seeded, and what the bot mined stays mined.
+		e.minedBlocks, e.farSeeded = nil, nil
+	} else {
+		e.clearRideVehicle(ctx, prevRideVehicleType)
+		e.clearAvoidMob(ctx, prevAvoidTargetMobType)
+		e.restoreMinedBlocks(ctx)
+		e.removeFarSeeded(ctx)
+		e.clearChainDrops(ctx)
+	}
 	if !skipAreaReset {
 		if e.cfg.CloneAreaFrom != nil {
 			e.cloneArea(ctx, activeResetOrigin)

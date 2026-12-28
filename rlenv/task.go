@@ -1,7 +1,9 @@
 package rlenv
 
 import (
+	"fmt"
 	"math/rand"
+	"strings"
 	"time"
 )
 
@@ -677,6 +679,22 @@ type Config struct {
 	// behavior unchanged. Requires the Environment's agent to also satisfy
 	// SeedAgent — Reset returns an error if Seeder is set but it doesn't.
 	Seeder EpisodeSeeder
+
+	// NoWorldEdits, if true, makes the environment never edit the world or
+	// the bot's inventory: for running a policy on a server it doesn't
+	// own (no RCON, or RCON it must not use). Reset then skips the
+	// previous episode's cleanup (restoring mined blocks, removing
+	// far-seeded blocks, clearing chain drops, removing the ridden
+	// vehicle or avoid mob), which on someone else's world would put back
+	// ore the bot legitimately mined or kill a mob that isn't the
+	// trainer's. Each episode starts wherever the bot stands.
+	//
+	// validate rejects it alongside anything that edits the world at
+	// Reset (Seeder, ResetOrigin, CloneAreaFrom, ClearAreaRadius,
+	// SubgoalSeedSelector, SubgoalGapFill), and Reset rejects an episode
+	// whose TaskSelector override sets a ResetOrigin, so a contradiction
+	// fails loudly instead of being half-applied.
+	NoWorldEdits bool
 
 	// ResetOrigin, if set, is where Environment.Reset teleports the bot
 	// (via RCON — see ResetAgent) before capturing this episode's
@@ -1367,6 +1385,30 @@ func (c Config) validate() error {
 	}
 	if c.ChainStage < 0 || c.ChainStage > ChainMine {
 		return errChainStage
+	}
+	if c.NoWorldEdits {
+		var edits []string
+		if c.Seeder != nil {
+			edits = append(edits, "Seeder")
+		}
+		if c.ResetOrigin != nil {
+			edits = append(edits, "ResetOrigin")
+		}
+		if c.CloneAreaFrom != nil {
+			edits = append(edits, "CloneAreaFrom")
+		}
+		if c.ClearAreaRadius > 0 {
+			edits = append(edits, "ClearAreaRadius")
+		}
+		if c.SubgoalSeedSelector != nil {
+			edits = append(edits, "SubgoalSeedSelector")
+		}
+		if c.SubgoalGapFill {
+			edits = append(edits, "SubgoalGapFill")
+		}
+		if len(edits) > 0 {
+			return fmt.Errorf("%w: %s", errNoWorldEditsConflict, strings.Join(edits, ", "))
+		}
 	}
 	return nil
 }
