@@ -406,15 +406,32 @@ type PhysicsMovementExecutor struct {
 	// state (mineTargetsCleared), the same "ask the world, not a flag the
 	// callback sets" pattern CanDescend/CanTraverse already use elsewhere -
 	// not polled against a separate success flag the way isMounted is for
-	// the vehicle callbacks above. waitingForMine only prevents launching a
-	// second concurrent attempt while one is in flight; same stuck-if-the-
-	// callback-never-succeeds risk profile as waitingForMount/
-	// waitingForPlacement above, and same fix if that ever matters: never
-	// written by the onMineRequired goroutine itself, only by
-	// generateNavigationInputs' own tick-loop goroutine, so it stays as
-	// race-free as those two already are.
+	// the vehicle callbacks above. waitingForMine records that the current
+	// step has been waiting on a dig (for the stuck-clock reset and
+	// MineStallTrace once it clears); only generateNavigationInputs' own
+	// tick-loop goroutine writes it.
+	//
+	// mineRunning is whether a dig goroutine is actually still running, set
+	// by triggerMineRequest and cleared by the goroutine itself when it
+	// returns; it alone decides whether a new dig may start. Until
+	// 2026-12-29 waitingForMine did both jobs, which failed two ways, found
+	// live (mc-rsi-trainer mine_buried step_timeouts):
+	//   - A tick could see the step's targets clear (mineStepTargets is
+	//     recomputed from the current position each tick) while the
+	//     goroutine was still digging a leftover corner from its own list.
+	//     The next step then started a second, overlapping dig. A player
+	//     breaks one block at a time, so the server dropped one of them,
+	//     and that MineBlockAt failed after its 10 s confirmation wait.
+	//   - A failed dig left waitingForMine true for good, and a new segment
+	//     (BeginSegmentNavigation) never cleared it, so every later dig step
+	//     sat idle without retrying until some path started with a plain
+	//     walking step. The bot froze for minutes, re-planning every goto.
+	// mineRetryAt (unix nanos) holds a retry back briefly after a failed
+	// dig, so an immediate failure can't spin a new goroutine every tick.
 	onMineRequired func(ctx context.Context, blockPos models.V3) error
 	waitingForMine bool
+	mineRunning    atomic.Bool
+	mineRetryAt    atomic.Int64
 
 	logger *slog.Logger
 }
@@ -2178,15 +2195,21 @@ func (pe *PhysicsMovementExecutor) allTargetsCleared(targets []models.V3) bool {
 	return true
 }
 
-// triggerMineRequest starts breaking targets if nothing is already in
-// flight for this step - see waitingForMine's own doc comment for why
-// this never gets reset to false by the goroutine it starts.
+// mineRetryDelay is how long triggerMineRequest waits after a failed dig
+// before starting another one for targets that are still solid.
+const mineRetryDelay = 500 * time.Millisecond
+
+// triggerMineRequest starts breaking targets unless a dig is still running
+// (from this step or an earlier one) or a failed dig's retry delay hasn't
+// passed - see mineRunning's own doc comment. Called every tick while a
+// mine step's targets are solid, so a dig that ended without clearing them
+// is simply started again.
 func (pe *PhysicsMovementExecutor) triggerMineRequest(targets []models.V3) {
-	if pe.waitingForMine {
-		return
-	}
 	pe.waitingForMine = true
 	if pe.onMineRequired == nil {
+		return
+	}
+	if pe.mineRunning.Load() || time.Now().UnixNano() < pe.mineRetryAt.Load() {
 		return
 	}
 	pe.pathMu.RLock()
@@ -2195,13 +2218,19 @@ func (pe *PhysicsMovementExecutor) triggerMineRequest(targets []models.V3) {
 		miningCtx = pe.segmentSession.ctx
 	}
 	pe.pathMu.RUnlock()
+	pe.mineRunning.Store(true)
 	go func() {
+		defer pe.mineRunning.Store(false)
 		for _, target := range targets {
 			if miningCtx.Err() != nil {
 				return
 			}
 			if err := pe.onMineRequired(miningCtx, target); err != nil {
-				utils.SafeLogger(pe.logger).Debug(fmt.Sprintf("[PhysicsExecutor] Mine failed at %s: %v", target, err))
+				if miningCtx.Err() != nil {
+					return // the navigation was cancelled, not the dig refused
+				}
+				pe.mineRetryAt.Store(time.Now().Add(mineRetryDelay).UnixNano())
+				utils.SafeLogger(pe.logger).Info(fmt.Sprintf("[MineStallTrace] mine failed at %s, will retry: %v", target, err))
 				return
 			}
 		}
