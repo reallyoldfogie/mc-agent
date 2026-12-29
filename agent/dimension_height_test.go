@@ -67,6 +67,6 @@ func TestGetDimensionHeightBounds_NotFoundPaths(t *testing.T) {
 	require.NoError(t, a.Init(context.Background()))
 
 	// No live connection was made, so RegistryData() has nothing in it.
-	_, _, ok := a.getDimensionHeightBounds("minecraft:the_nether")
+	_, _, ok := a.getDimensionHeightBounds(1, "minecraft:the_nether")
 	require.False(t, ok)
 }

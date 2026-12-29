@@ -13,7 +13,6 @@ import (
 
 	"github.com/reallyoldfogie/mc-agent/models"
 	"github.com/reallyoldfogie/mc-agent/physics"
-	mcworld "github.com/reallyoldfogie/mc-agent/world"
 	bot "github.com/reallyoldfogie/mc-bot-go/bot"
 )
 
@@ -2314,6 +2313,11 @@ func (a *agent) onLogin(p pk.Packet) error {
 	a.setEntityID(entityID)
 	a.setGameMode(gameMode)
 	a.setDimension(dimensionTypeID, dimensionName)
+	// Before any chunk arrives: chunk sections are sized from these bounds.
+	// Until 2026-12-29 only onRespawn did this, so a fresh connection kept
+	// the compiled-in Overworld bounds until its first death or dimension
+	// change.
+	a.applyDimensionHeightBounds(dimensionTypeID, dimensionName)
 	if a.rec != nil {
 		// Set selfId to -1 to match ReplayMod's standard behavior.
 		// This indicates no special camera entity - all players render normally.
@@ -2362,20 +2366,9 @@ func (a *agent) onRespawn(p pk.Packet) error {
 	a.setDimension(dimensionTypeID, dimensionName)
 
 	// Dimension-specific build height (Nether/End use min_y=0/height=256 —
-	// 16 sections — vs the Overworld's -64..319/24 sections). Falls back
-	// to the Overworld's own bounds if the lookup fails for any reason
-	// (registry not yet received, unknown dimension, missing NBT fields)
-	// rather than silently keeping whatever dimension's bounds were active
-	// before this transfer.
-	if a.worldMgr != nil {
-		if minY, maxY, ok := a.getDimensionHeightBounds(dimensionName); ok {
-			a.logf("[Agent %s] Dimension %s height bounds: %d..%d", a.cfg.Name, dimensionName, minY, maxY)
-			a.worldMgr.SetHeightBounds(minY, maxY)
-		} else {
-			a.logf("[Agent %s][WARN] No height bounds found for dimension %s, defaulting to the Overworld's", a.cfg.Name, dimensionName)
-			a.worldMgr.SetHeightBounds(mcworld.MIN_SECTION_Y*mcworld.SECTION_HEIGHT, (mcworld.MIN_SECTION_Y+mcworld.SECTION_COUNT)*mcworld.SECTION_HEIGHT-1)
-		}
-	}
+	// 16 sections — vs the Overworld's -64..319/24 sections), from the
+	// server's registry data.
+	a.applyDimensionHeightBounds(dimensionTypeID, dimensionName)
 
 	// Discard every chunk, block override, world-age/time-of-day,
 	// difficulty, and world-border value tied to the dimension just left —
