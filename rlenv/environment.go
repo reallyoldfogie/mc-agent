@@ -402,7 +402,12 @@ type Environment struct {
 	// a count. craftReady caches the last-computed Craftable() result, for
 	// the observation returned to the caller (see craftReadyNow).
 	craftCount int
-	craftReady bool
+	// craftGoalBaseline is craftCount when the episode (or activation)
+	// started, and craftGoalPaid the highest count above it already paid a
+	// progress bonus: Config.CraftGoalCount's success is judged against
+	// the first, and its progress bonus latched on the second.
+	craftGoalBaseline, craftGoalPaid int
+	craftReady                       bool
 
 	// craftIngredientX/Y/Z/craftIngredientValid cache the last-resolved
 	// remembered-ingredient location refreshCraftIngredientMemory found
@@ -795,6 +800,7 @@ func (e *Environment) ApplyTaskOverride(override TaskOverride) {
 	e.cfg.UnlockVaultSearchRadius = override.UnlockVaultSearchRadius
 	e.cfg.CraftTargetItem = override.CraftTargetItem
 	e.cfg.CraftSearchRadius = override.CraftSearchRadius
+	e.cfg.CraftGoalCount = override.CraftGoalCount
 	e.cfg.SeedAtGoal = override.SeedAtGoal
 	e.cfg.CollectDrops = override.CollectDrops
 	e.cfg.ChainStage = override.ChainStage
@@ -971,7 +977,7 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	// (nothing moves the bot again before this episode's first
 	// observation) - this episode's mine-search anchor, see
 	// exploredQuadrants' own doc comment.
-	e.resetActivationState(x, y, z)
+	e.resetActivationState(x, y, z, true)
 
 	// Must run after the TaskSelector override above (MineTargetBuried/
 	// MineTargetBlock/ChainStage for this episode aren't final until
@@ -2845,6 +2851,10 @@ func (e *Environment) buriedExploreDepth() float64 {
 	return float64(radius) / 2
 }
 
+// cloneAreaWaypointMargin is how far inside the cloned working area's edge
+// buriedExploreRadius keeps the search waypoints.
+const cloneAreaWaypointMargin = 4
+
 // buriedExploreRadius returns half of MineBuriedExploreRadius (the
 // quadrant corners' horizontal distance from the mine-search anchor) —
 // see that field's own doc comment for why it's decoupled from
@@ -2859,7 +2869,14 @@ func (e *Environment) buriedExploreRadius() float64 {
 	if radius <= 0 {
 		return 0
 	}
-	return float64(radius) / 2
+	half := float64(radius) / 2
+	// Keep the waypoints inside the cloned working area, which is centred
+	// on the reset position the search is anchored at: outside it there is
+	// no seeded ore to find.
+	if r := e.cfg.CloneAreaRadius; e.cfg.CloneAreaFrom != nil && r > cloneAreaWaypointMargin {
+		half = min(half, float64(r-cloneAreaWaypointMargin))
+	}
+	return half
 }
 
 // Returns how many quadrants this call newly marked (almost always 0 or 1,
@@ -4165,9 +4182,18 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	chainDone := false
 	if e.chainActive() {
 		e.refreshChain()
-		goalCrafted := (e.cfg.ChainStage == ChainUse || e.cfg.ChainStage == ChainMine) && craftedThisStep
+		// With Config.CraftGoalCount > 1 the goal-crafted milestone waits
+		// for the last of them; each earlier one pays a progress bonus.
+		goalStage := e.cfg.ChainStage == ChainUse || e.cfg.ChainStage == ChainMine
+		goalCount := chainGoalCount(e.cfg.CraftGoalCount)
+		goalCrafted := goalStage && craftedThisStep && e.chainInv.goals >= goalCount
+		if goalStage && craftedThisStep && !e.chainState.craftedGoal {
+			chainReward += e.chainState.payGoalProgress(e.chainInv.goals, goalCount)
+		}
 		minedBuried := e.cfg.ChainStage == ChainMine && e.chainState.craftedGoal && mined && (!e.cfg.CollectDrops || collected > 0)
-		chainReward, chainDone = e.chainState.advance(e.cfg.ChainStage, e.chainInv, e.chainTablePlaced, goalCrafted, minedBuried)
+		var milestoneReward float32
+		milestoneReward, chainDone = e.chainState.advance(e.cfg.ChainStage, e.chainInv, e.chainTablePlaced, goalCrafted, minedBuried)
+		chainReward += milestoneReward
 		craftedThisStep = false
 	}
 
@@ -4290,6 +4316,19 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		}
 		if restorableBlockName(prevMineBlockName) {
 			e.minedBlocks = append(e.minedBlocks, minedBlock{int(prevMineX), int(prevMineY), int(prevMineZ), prevMineBlockName})
+		}
+	}
+	if craftedThisStep && e.cfg.CraftGoalCount > 1 {
+		// Several asked for (Config.CraftGoalCount): an earlier one pays a
+		// progress bonus once per newly reached count, and only the last
+		// one counts as the task's success.
+		gained := newCraftCount - e.craftGoalBaseline
+		if gained < e.cfg.CraftGoalCount {
+			if gained > e.craftGoalPaid {
+				reward += craftGoalProgressBonus * float32(gained-e.craftGoalPaid)
+				e.craftGoalPaid = gained
+			}
+			craftedThisStep = false
 		}
 	}
 	if craftedThisStep {
@@ -5369,7 +5408,7 @@ func (e *Environment) chainObs() chainObs {
 // chainCraftTarget is what ActionCraft crafts right now in a chain episode
 // ("" if nothing useful can be), from the cached inventory.
 func (e *Environment) chainCraftTarget() string {
-	return nextChainCraft(e.cfg.ChainStage, e.cfg.CraftTargetItem, e.chainInv, e.chainTablePlaced, e.chainTableReachable)
+	return nextChainCraft(e.cfg.ChainStage, e.cfg.CraftTargetItem, e.cfg.CraftGoalCount, e.chainInv, e.chainTablePlaced, e.chainTableReachable)
 }
 
 // refreshChain re-reads the inventory counts the chain cares about and
@@ -5383,6 +5422,9 @@ func (e *Environment) refreshChain() {
 		planks: e.agent.InventoryCount(chainPlanks),
 		sticks: e.agent.InventoryCount(chainStick),
 		tables: e.agent.InventoryCount(chainTable),
+	}
+	if e.cfg.CraftTargetItem != "" {
+		e.chainInv.goals = e.agent.InventoryCount(e.cfg.CraftTargetItem)
 	}
 	if e.cfg.ChainStage >= ChainPlace && e.placeAttempted {
 		e.recordPlacedTable() // every table beside the bot, for removal at Reset
@@ -5475,7 +5517,8 @@ func (e *Environment) seedChain(ctx context.Context, far FarSeedAgent, x, y, z i
 	if err := chain.ClearDroppedItems(ctx, x, y, z, chainDropClearRadius); err != nil {
 		return fmt.Errorf("clearing stray drops at the tree: %w", err)
 	}
-	height := ChainTreeHeight(e.cfg.ChainStage, e.cfg.CraftTargetItem)
+	columns := ChainTreeColumns(ChainTreeLogs(e.cfg.ChainStage, e.cfg.CraftTargetItem, e.cfg.CraftGoalCount))
+	height := columns[0] // the first column is always the tallest
 	// Wipe the ground-level space around the tree first. A previous episode's
 	// table is normally removed at Reset, but one this instance never
 	// recorded (a crash or restart between episodes, a placement whose
@@ -5487,11 +5530,16 @@ func (e *Environment) seedChain(ctx context.Context, far FarSeedAgent, x, y, z i
 			log.Printf("rlenv: clearing the chain work area around (%d,%d,%d): %v", x, y, z, err)
 		}
 	}
-	for i := 0; i < height; i++ {
-		if err := far.SeedBlockAt(ctx, e.cfg.MineTargetBlock, x, y+i, z); err != nil {
-			return fmt.Errorf("seeding the chain tree: %w", err)
+	// One column per ChainTreeColumns entry, so a tree for several goal
+	// items (Config.CraftGoalCount) stays within reach from the ground.
+	for c, h := range columns {
+		dx, dz := chainTreeColumnOffset(c)
+		for i := 0; i < h; i++ {
+			if err := far.SeedBlockAt(ctx, e.cfg.MineTargetBlock, x+dx, y+i, z+dz); err != nil {
+				return fmt.Errorf("seeding the chain tree: %w", err)
+			}
+			e.farSeeded = append(e.farSeeded, farSeededBlock{x + dx, y + i, z + dz})
 		}
-		e.farSeeded = append(e.farSeeded, farSeededBlock{x, y + i, z})
 	}
 	e.chainAnchor = &farSeededBlock{x, y, z}
 	return nil
@@ -5609,7 +5657,13 @@ func (e *Environment) seedFarTargetsAt(ctx context.Context, tx, ty, tz float64) 
 		e.farSeeded = append(e.farSeeded, farSeededBlock{x, y, z})
 	}
 	if e.cfg.CraftTargetItem != "" {
-		if err := far.SeedCraftIngredientsAt(ctx, e.cfg.CraftTargetItem, x, y, z); err != nil {
+		seed := far.SeedCraftIngredientsAt
+		if counted, ok := e.agent.(CountedCraftSeedAgent); ok && e.cfg.CraftGoalCount > 1 {
+			seed = func(ctx context.Context, itemName string, x, y, z int) error {
+				return counted.SeedCraftIngredientsAtFor(ctx, itemName, e.cfg.CraftGoalCount, x, y, z)
+			}
+		}
+		if err := seed(ctx, e.cfg.CraftTargetItem, x, y, z); err != nil {
 			return fmt.Errorf("seeding craft ingredients at the goto target: %w", err)
 		}
 		e.farSeeded = append(e.farSeeded, farSeededBlock{x, y, z})

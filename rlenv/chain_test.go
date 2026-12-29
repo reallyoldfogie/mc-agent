@@ -65,7 +65,7 @@ func TestNextChainCraft(t *testing.T) {
 		{"pickaxe: unreachable withholds the pickaxe itself", ChainUse, pick, inv(0, 3, 4, 0), true, false, ""},
 	}
 	for _, c := range cases {
-		if got := nextChainCraft(c.stage, c.goal, c.inv, c.placed, c.reachable); got != c.want {
+		if got := nextChainCraft(c.stage, c.goal, 1, c.inv, c.placed, c.reachable); got != c.want {
 			t.Errorf("%s: nextChainCraft = %q, want %q", c.name, got, c.want)
 		}
 	}
@@ -83,7 +83,7 @@ func TestChainResolverCompletesEveryGoalFromItsLogs(t *testing.T) {
 				placed = true
 				continue
 			}
-			next := nextChainCraft(ChainUse, goal, inv, placed, true) // reachable throughout: this test is about recipe sequencing, not reachability
+			next := nextChainCraft(ChainUse, goal, 1, inv, placed, true) // reachable throughout: this test is about recipe sequencing, not reachability
 			switch next {
 			case "":
 				t.Fatalf("%s: resolver stuck at %+v placed=%v after %d steps", goal, inv, placed, step)
@@ -237,5 +237,45 @@ func TestChainStateFinalLatchIsPerActivation(t *testing.T) {
 	r, done = s.advance(ChainMine, inv, true, true, true)
 	if !done || r != chainCompletionBonus {
 		t.Fatalf("buried mine after a new activation: reward %v done %v, want only %v true (earlier milestones must not re-pay)", r, done, chainCompletionBonus)
+	}
+}
+
+func TestNextChainCraftStopsAtTheGoalCount(t *testing.T) {
+	const pickaxe = "minecraft:wooden_pickaxe"
+	inv := chainInventory{planks: 9, sticks: 4, goals: 1}
+	if got := nextChainCraft(ChainMine, pickaxe, 5, inv, true, true); got != pickaxe {
+		t.Fatalf("1 of 5 held: next craft %q, want %q", got, pickaxe)
+	}
+	inv.goals = 5
+	if got := nextChainCraft(ChainMine, pickaxe, 5, inv, true, true); got != "" {
+		t.Fatalf("5 of 5 held: next craft %q, want nothing", got)
+	}
+	inv.goals = 1
+	if got := nextChainCraft(ChainMine, pickaxe, 1, inv, true, true); got != "" {
+		t.Fatalf("count 1, one held: next craft %q, want nothing", got)
+	}
+	if got := nextChainCraft(ChainMine, pickaxe, 0, chainInventory{planks: 9, sticks: 4}, true, true); got != pickaxe {
+		t.Fatalf("count 0 (one), none held: next craft %q, want %q", got, pickaxe)
+	}
+}
+
+func TestChainGoalProgressPaysEachNewCountOnce(t *testing.T) {
+	var s chainState
+	if got := s.payGoalProgress(1, 5); got != chainGoalProgressBonus {
+		t.Fatalf("first of five: %v, want %v", got, chainGoalProgressBonus)
+	}
+	if got := s.payGoalProgress(3, 5); got != 2*chainGoalProgressBonus {
+		t.Fatalf("up to three: %v, want %v", got, 2*chainGoalProgressBonus)
+	}
+	// One broke and was crafted again: the count it returns to is already paid.
+	if got := s.payGoalProgress(3, 5); got != 0 {
+		t.Fatalf("re-crafting a broken one: %v, want 0", got)
+	}
+	// The last one is the milestone's, not a progress bonus.
+	if got := s.payGoalProgress(5, 5); got != 1*chainGoalProgressBonus {
+		t.Fatalf("reaching five: %v, want one progress bonus (for the fourth)", got)
+	}
+	if got := s.payGoalProgress(1, 1); got != 0 {
+		t.Fatalf("count one: %v, want 0", got)
 	}
 }

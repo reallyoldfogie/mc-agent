@@ -216,6 +216,7 @@ func (e *Environment) refreshTaskTargets(ctx context.Context) error {
 // activation must not count toward this one.
 func (e *Environment) baselineTaskCounters(ctx context.Context) {
 	e.craftCount = e.craftCountNow()
+	e.craftGoalBaseline, e.craftGoalPaid = e.craftCount, 0
 	e.pickupCount = e.pickupCountNow()
 	e.placeCount = e.placeCountNow()
 	e.gunpowderCount = e.gunpowderCountNow()
@@ -229,9 +230,18 @@ func (e *Environment) baselineTaskCounters(ctx context.Context) {
 }
 
 // resetActivationState clears the state that belongs to one task attempt
-// rather than to the whole episode, anchoring the mine search at (x, y, z).
-// Shared by resetAttempt and BeginSubgoalActivation.
-func (e *Environment) resetActivationState(x, y, z float64) {
+// rather than to the whole episode. Shared by resetAttempt and
+// BeginSubgoalActivation.
+//
+// reanchor (Reset) anchors the mine search at (x, y, z) and clears its
+// explored quadrants and depth bonus. A subgoal activation keeps the
+// episode's: anchoring at wherever the bot stood when the activation began
+// moved the search waypoints and their target depth with the bot, so each
+// re-activation of a buried-mining goal sent it another explore depth
+// further down and up to an explore radius further out, past the cloned
+// working area and its ore, and paid the quadrant and depth bonuses again
+// for it. Found live 2026-12-28 (mc-rsi-trainer, hierarchical chain_mine).
+func (e *Environment) resetActivationState(x, y, z float64, reanchor bool) {
 	e.arrived = false
 	e.mineKnownX, e.mineKnownY, e.mineKnownZ, e.mineEverSeen = 0, 0, 0, false
 	e.mineKnownFromMemory = false
@@ -239,9 +249,11 @@ func (e *Environment) resetActivationState(x, y, z float64) {
 	e.mineRememberedDirectUnreachable = nil
 	e.mineRememberedCandidateExists = false
 	e.mineTargetNameInUse = ""
-	e.mineSearchAnchorX, e.mineSearchAnchorY, e.mineSearchAnchorZ = x, y, z
-	e.exploredQuadrants = [4]bool{}
-	e.buriedDepthBonusPaid = 0
+	if reanchor {
+		e.mineSearchAnchorX, e.mineSearchAnchorY, e.mineSearchAnchorZ = x, y, z
+		e.exploredQuadrants = [4]bool{}
+		e.buriedDepthBonusPaid = 0
+	}
 	e.mineBuriedExists = false
 	e.prevBlocksMinedCount = e.currentBlocksMinedCount()
 }
@@ -288,7 +300,7 @@ func (e *Environment) BeginSubgoalActivation(ctx context.Context, override TaskO
 	}
 	x, y, z := pos.X, pos.Y, pos.Z
 
-	e.resetActivationState(x, y, z)
+	e.resetActivationState(x, y, z, false)
 	e.chainState.minedBuried = false
 	e.lastSubgoalTermination = ""
 	e.goal.active = override.EpisodeGoal && e.goal.have

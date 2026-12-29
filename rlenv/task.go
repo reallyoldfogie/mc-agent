@@ -262,6 +262,18 @@ type Config struct {
 	// simultaneously.
 	CraftTargetItem string
 
+	// CraftGoalCount is how many of CraftTargetItem the crafting task
+	// asks for: the task succeeds once the bot holds this many more than
+	// it did when the episode (or, under SubgoalControlled, the
+	// activation) started. For a chain episode (ChainStage ChainUse or
+	// ChainMine) it is how many goal items to hold before the stage's
+	// goal-crafted milestone - the seeded tree grows to cover the extra
+	// planks and sticks. Ingredient seeding for a plain craft task scales
+	// with it too. 0 or 1 means one, the behaviour before this existed.
+	// Found needed live, 2026-12-28: chain_mine's single wooden pickaxe
+	// (59 uses) often broke before the buried ore was reached.
+	CraftGoalCount int
+
 	// CraftSearchRadius, if > 0, makes the craft task need a crafting table
 	// within this many blocks: the craftReady observation feature (and so
 	// ActionCraft's mask) is true only while a table is visible that close,
@@ -1174,6 +1186,8 @@ type TaskOverride struct {
 	UnlockVaultSearchRadius int
 	CraftTargetItem         string
 	CraftSearchRadius       int
+	// CraftGoalCount is Config.CraftGoalCount for this episode.
+	CraftGoalCount int
 
 	// EquipTargetItem is Config.EquipTargetItem for this episode.
 	EquipTargetItem string

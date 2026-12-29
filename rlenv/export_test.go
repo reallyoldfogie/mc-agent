@@ -10,3 +10,13 @@ func (e *Environment) GoToTargetForTest() (x, y, z float64) {
 func (e *Environment) StuckStepsForTest() int {
 	return e.stepsWithoutObservationChange
 }
+
+// MineSearchAnchorForTest exposes the buried-mining search anchor.
+func (e *Environment) MineSearchAnchorForTest() (x, y, z float64) {
+	return e.mineSearchAnchorX, e.mineSearchAnchorY, e.mineSearchAnchorZ
+}
+
+// BuriedExploreRadiusForTest exposes buriedExploreRadius.
+func (e *Environment) BuriedExploreRadiusForTest() float64 {
+	return e.buriedExploreRadius()
+}

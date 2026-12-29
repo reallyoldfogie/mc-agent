@@ -71,6 +71,10 @@ const (
 	// rather than which action was chosen — see
 	// docs/plans/RL_TRAINING_LOOP_PLAN.md Phase 1d.
 	craftRewardBonus float32 = 10.0
+	// craftGoalProgressBonus is paid for each item of a Config.CraftGoalCount
+	// above one crafted before the last; well under craftRewardBonus, so
+	// stopping short never pays better than finishing.
+	craftGoalProgressBonus float32 = 1.0
 	// equipRewardBonus is added once, the step Config.EquipTargetItem is
 	// observed to become equipped (see Environment.Step's before/after
 	// IsEquipped comparison) — same magnitude as mineRewardBonus/

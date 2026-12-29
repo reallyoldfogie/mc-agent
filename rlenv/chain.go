@@ -45,14 +45,22 @@ const (
 	// the stage's own goal is. Three or four milestones sum to well under
 	// the completion bonus, so finishing always beats collecting milestones,
 	// and each is paid once so crafting and un-crafting cannot farm them.
-	chainMilestoneBonus     float32 = 2.0
-	chainCompletionBonus    float32 = 10.0
-	chainPlanksPerLog               = 4
-	chainTablePlanks                = 4
-	chainSticksPerCraft             = 4
-	chainPlanksPerSticks            = 2
-	chainTreeSpareLogs              = 1
-	chainInventoryCountNorm         = 8.0
+	chainMilestoneBonus  float32 = 2.0
+	chainCompletionBonus float32 = 10.0
+	// chainGoalProgressBonus is paid for each goal item crafted before the
+	// last one of a Config.CraftGoalCount above one; well under the
+	// milestone bonus, so stopping short never pays better.
+	chainGoalProgressBonus float32 = 1.0
+	chainPlanksPerLog              = 4
+	chainTablePlanks               = 4
+	chainSticksPerCraft            = 4
+	chainPlanksPerSticks           = 2
+	chainTreeSpareLogs             = 1
+	// chainTreeMaxColumn is the most logs one seeded column holds: a bot
+	// on the ground can reach about this high, so a taller tree is seeded
+	// as several columns instead (ChainTreeColumns).
+	chainTreeMaxColumn      = 4
+	chainInventoryCountNorm = 8.0
 )
 
 // chainGoalRecipe is what a stage-4 goal item costs in planks and sticks.
@@ -72,21 +80,32 @@ func ChainGoalKnown(item string) bool {
 }
 
 // chainInventory is the slice of the inventory the chain cares about.
+// goals is the held count of the episode's goal item.
 type chainInventory struct {
-	logs, planks, sticks, tables int
+	logs, planks, sticks, tables, goals int
 }
 
-// chainPlanksNeeded is how many planks a stage's whole chain consumes.
-func chainPlanksNeeded(stage int, goal string) int {
+// chainGoalCount is Config.CraftGoalCount as the chain uses it: at least one.
+func chainGoalCount(count int) int {
+	if count < 1 {
+		return 1
+	}
+	return count
+}
+
+// chainPlanksNeeded is how many planks a stage's whole chain consumes when
+// it asks for count goal items.
+func chainPlanksNeeded(stage int, goal string, count int) int {
 	need := 0
 	if stage >= ChainTable {
 		need += chainTablePlanks
 	}
 	if stage >= ChainUse {
+		count = chainGoalCount(count)
 		g := chainGoals[goal]
-		need += g.planks
+		need += g.planks * count
 		if g.sticks > 0 {
-			need += chainPlanksPerSticks * ((g.sticks + chainSticksPerCraft - 1) / chainSticksPerCraft)
+			need += chainPlanksPerSticks * ((g.sticks*count + chainSticksPerCraft - 1) / chainSticksPerCraft)
 		}
 	}
 	return need
@@ -95,7 +114,13 @@ func chainPlanksNeeded(stage int, goal string) int {
 // ChainLogsNeeded is how many logs an episode at this stage (and goal item,
 // for stage 4) consumes: what it takes to make its planks, at least one.
 func ChainLogsNeeded(stage int, goal string) int {
-	logs := int(math.Ceil(float64(chainPlanksNeeded(stage, goal)) / chainPlanksPerLog))
+	return ChainLogsNeededFor(stage, goal, 1)
+}
+
+// ChainLogsNeededFor is ChainLogsNeeded for an episode asking for count goal
+// items (Config.CraftGoalCount).
+func ChainLogsNeededFor(stage int, goal string, count int) int {
+	logs := int(math.Ceil(float64(chainPlanksNeeded(stage, goal, count)) / chainPlanksPerLog))
 	if logs < 1 {
 		logs = 1
 	}
@@ -106,7 +131,34 @@ func ChainLogsNeeded(stage int, goal string) int {
 // needs plus a spare, so a dropped or missed log does not make an episode
 // unwinnable.
 func ChainTreeHeight(stage int, goal string) int {
-	return ChainLogsNeeded(stage, goal) + chainTreeSpareLogs
+	return ChainTreeLogs(stage, goal, 1)
+}
+
+// ChainTreeLogs is ChainTreeHeight for an episode asking for count goal
+// items: the total logs seeded, across every column (ChainTreeColumns).
+func ChainTreeLogs(stage int, goal string, count int) int {
+	return ChainLogsNeededFor(stage, goal, count) + chainTreeSpareLogs
+}
+
+// ChainTreeColumns splits logs into the heights of the seeded tree's
+// columns, none taller than a bot on the ground can reach.
+func ChainTreeColumns(logs int) []int {
+	var columns []int
+	for logs > 0 {
+		h := min(logs, chainTreeMaxColumn)
+		columns = append(columns, h)
+		logs -= h
+	}
+	return columns
+}
+
+// chainTreeColumnOffset is where column i of the seeded tree stands
+// relative to the first, two blocks apart so the bot can reach each from
+// between them.
+func chainTreeColumnOffset(i int) (dx, dz int) {
+	offsets := [][2]int{{0, 0}, {2, 0}, {0, 2}, {2, 2}, {-2, 0}, {0, -2}, {-2, -2}, {2, -2}, {-2, 2}}
+	o := offsets[i%len(offsets)]
+	return o[0], o[1]
 }
 
 // nextChainCraft is what "craft" should craft right now for a chain episode:
@@ -132,7 +184,10 @@ func ChainTreeHeight(stage int, goal string) int {
 // The policy still has to learn when to gather, craft and place (and now,
 // implicitly, to get back within reach before trying to craft the goal);
 // this only spares it choosing between recipes.
-func nextChainCraft(stage int, goal string, inv chainInventory, tablePlaced, tableReachable bool) string {
+//
+// count is how many goal items the episode asks for (Config.CraftGoalCount):
+// once that many are held, nothing more is suggested.
+func nextChainCraft(stage int, goal string, count int, inv chainInventory, tablePlaced, tableReachable bool) string {
 	if stage < ChainTable {
 		return ""
 	}
@@ -148,6 +203,9 @@ func nextChainCraft(stage int, goal string, inv chainInventory, tablePlaced, tab
 	}
 	if stage < ChainUse || !tablePlaced {
 		// Stages 2 and 3 end at the table; stage 4 needs it placed first.
+		return ""
+	}
+	if inv.goals >= chainGoalCount(count) {
 		return ""
 	}
 	g := chainGoals[goal]
@@ -204,6 +262,24 @@ type chainState struct {
 	// activation's goal is to mine another buried block, which is genuine
 	// new work, not a farmable re-derivation from held inventory.
 	minedBuried bool
+	// goalsPaid is the highest goal-item count already paid a progress
+	// bonus for (payGoalProgress), so a goal item that breaks and is
+	// crafted again does not pay twice.
+	goalsPaid int
+}
+
+// payGoalProgress returns the bonus for goal items crafted toward a
+// Config.CraftGoalCount above one: chainGoalProgressBonus for each newly
+// reached count below count itself (reaching count is the craftedGoal
+// milestone's own bonus). held is the goal item count after the craft.
+func (s *chainState) payGoalProgress(held, count int) float32 {
+	top := min(held, count-1)
+	if top <= s.goalsPaid {
+		return 0
+	}
+	newly := top - s.goalsPaid
+	s.goalsPaid = top
+	return chainGoalProgressBonus * float32(newly)
 }
 
 // advance folds the inventory and table state after a step into the state

@@ -316,6 +316,12 @@ const clearAirSyncDelay = 300 * time.Millisecond
 // waitForAgentHasItem for the same precedent, established independently
 // before this function existed).
 func (a *agent) SeedCraftIngredients(ctx context.Context, itemName string) error {
+	return a.SeedCraftIngredientsFor(ctx, itemName, 1)
+}
+
+// SeedCraftIngredientsFor is SeedCraftIngredients with ingredients enough
+// for count of itemName (rlenv.CountedCraftSeedAgent).
+func (a *agent) SeedCraftIngredientsFor(ctx context.Context, itemName string, count int) error {
 	if a.cfg.RCON == nil {
 		return fmt.Errorf("seed craft ingredients: RCON not configured for inventory cleanup")
 	}
@@ -338,13 +344,19 @@ func (a *agent) SeedCraftIngredients(ctx context.Context, itemName string) error
 			return fmt.Errorf("seed craft ingredients: ensuring a crafting table for %s: %w", itemName, err)
 		}
 	}
-	return a.giveCraftIngredients(ctx, itemName, recipe)
+	return a.giveCraftIngredients(ctx, itemName, recipe, count)
 }
 
 // SeedCraftIngredientsAt is SeedCraftIngredients with the crafting table (if
 // the recipe needs one) placed at (x, y, z) instead of beside the bot - see
 // rlenv.FarSeedAgent.
 func (a *agent) SeedCraftIngredientsAt(ctx context.Context, itemName string, x, y, z int) error {
+	return a.SeedCraftIngredientsAtFor(ctx, itemName, 1, x, y, z)
+}
+
+// SeedCraftIngredientsAtFor is SeedCraftIngredientsAt with ingredients
+// enough for count of itemName (rlenv.CountedCraftSeedAgent).
+func (a *agent) SeedCraftIngredientsAtFor(ctx context.Context, itemName string, count, x, y, z int) error {
 	if a.cfg.RCON == nil {
 		return fmt.Errorf("seed craft ingredients: RCON not configured for inventory cleanup")
 	}
@@ -357,7 +369,7 @@ func (a *agent) SeedCraftIngredientsAt(ctx context.Context, itemName string, x, 
 			return fmt.Errorf("seed craft ingredients: placing a crafting table for %s: %w", itemName, err)
 		}
 	}
-	return a.giveCraftIngredients(ctx, itemName, recipe)
+	return a.giveCraftIngredients(ctx, itemName, recipe, count)
 }
 
 // SeedBlockAt places blockName at (x, y, z) via RCON - see
@@ -802,7 +814,7 @@ func (a *agent) craftRecipeFor(itemName string) (craftingRecipe, error) {
 // giveCraftIngredients is SeedCraftIngredients' inventory half: clears the
 // bot's inventory and gives it recipe's ingredients, waiting for them to
 // sync to this bot's own inventory tracking.
-func (a *agent) giveCraftIngredients(ctx context.Context, itemName string, recipe craftingRecipe) error {
+func (a *agent) giveCraftIngredients(ctx context.Context, itemName string, recipe craftingRecipe, count int) error {
 	// Clear the complete inventory, not just the items we are about to give.
 	// The inventory can contain unrelated crafted output and surplus materials
 	// from earlier episodes. If every slot is occupied, /give succeeds but
@@ -812,6 +824,7 @@ func (a *agent) giveCraftIngredients(ctx context.Context, itemName string, recip
 		return fmt.Errorf("clear inventory via RCON: %w", err)
 	}
 
+	amounts := craftIngredientAmounts(recipe, count)
 	given := make(map[string]bool)
 	for _, candidates := range recipe.grid {
 		if len(candidates) == 0 {
@@ -822,7 +835,7 @@ func (a *agent) giveCraftIngredients(ctx context.Context, itemName string, recip
 			continue
 		}
 		given[candidate] = true
-		if _, err := a.cfg.RCON.Exec(ctx, fmt.Sprintf("give %s %s %d", a.cfg.Name, candidate, seedGiveCount)); err != nil {
+		if _, err := a.cfg.RCON.Exec(ctx, fmt.Sprintf("give %s %s %d", a.cfg.Name, candidate, amounts[candidate])); err != nil {
 			return fmt.Errorf("give %s via RCON: %w", candidate, err)
 		}
 	}
@@ -1367,4 +1380,26 @@ func (a *agent) SeedMatchTeam(ctx context.Context, teamName string, memberNames 
 		}
 	}
 	return nil
+}
+
+// craftIngredientAmounts is how many of each ingredient (the first
+// candidate of each grid cell) giveCraftIngredients gives for count crafts
+// of recipe: seedGiveCount, or the cells it fills times count if that is
+// more. Counting crafts rather than items over-provisions a recipe that
+// makes several at once, which is harmless.
+func craftIngredientAmounts(recipe craftingRecipe, count int) map[string]int {
+	if count < 1 {
+		count = 1
+	}
+	cells := map[string]int{}
+	for _, candidates := range recipe.grid {
+		if len(candidates) > 0 {
+			cells[candidates[0]]++
+		}
+	}
+	amounts := make(map[string]int, len(cells))
+	for item, n := range cells {
+		amounts[item] = max(seedGiveCount, n*count)
+	}
+	return amounts
 }

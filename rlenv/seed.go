@@ -154,7 +154,7 @@ func DefaultEpisodeSeeder(ctx context.Context, agent SeedAgent, cfg Config) erro
 		}
 	}
 	if cfg.CraftTargetItem != "" {
-		if err := agent.SeedCraftIngredients(ctx, cfg.CraftTargetItem); err != nil {
+		if err := seedCraftIngredientsFor(ctx, agent, cfg.CraftTargetItem, cfg.CraftGoalCount); err != nil {
 			return fmt.Errorf("seeding craft ingredients: %w", err)
 		}
 	}
@@ -361,6 +361,23 @@ type FarSeedAgent interface {
 	// its inventory first, like SeedAgent.SeedCraftIngredients) and, if the
 	// recipe needs a crafting table, places one at (x, y, z).
 	SeedCraftIngredientsAt(ctx context.Context, itemName string, x, y, z int) error
+}
+
+// CountedCraftSeedAgent is the optional capability a craft episode asking
+// for more than one item (Config.CraftGoalCount) needs: ingredients enough
+// for count of itemName. Without it, such an episode gets one craft's worth.
+type CountedCraftSeedAgent interface {
+	SeedCraftIngredientsFor(ctx context.Context, itemName string, count int) error
+	SeedCraftIngredientsAtFor(ctx context.Context, itemName string, count, x, y, z int) error
+}
+
+// seedCraftIngredientsFor seeds ingredients for count of itemName, through
+// CountedCraftSeedAgent when count is above one and the agent has it.
+func seedCraftIngredientsFor(ctx context.Context, agent SeedAgent, itemName string, count int) error {
+	if counted, ok := agent.(CountedCraftSeedAgent); ok && count > 1 {
+		return counted.SeedCraftIngredientsFor(ctx, itemName, count)
+	}
+	return agent.SeedCraftIngredients(ctx, itemName)
 }
 
 // EntitySeedAgent is the optional capability a Combat episode needs
