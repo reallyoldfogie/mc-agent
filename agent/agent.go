@@ -116,6 +116,9 @@ type activeProjectileInfo struct {
 type agent struct {
 	cfg models.AgentConfig
 
+	// seedJournal records the terrain training seeds overwrite.
+	seedJournal seedJournal
+
 	// lifecycle
 	ctx    context.Context
 	cancel context.CancelFunc

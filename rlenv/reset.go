@@ -1,6 +1,10 @@
 package rlenv
 
-import "context"
+import (
+	"context"
+
+	"github.com/reallyoldfogie/mc-agent/models"
+)
 
 // ResetAgent is the minimal capability Environment.Reset needs beyond
 // LiveAgent to restore an episode to a known starting position — see
@@ -49,4 +53,17 @@ type AreaClearer interface {
 // dimensions, via RCON's /clone.
 type AreaCloner interface {
 	CloneArea(ctx context.Context, srcX1, srcY1, srcZ1, srcX2, srcY2, srcZ2, dstX1, dstY1, dstZ1 int) error
+}
+
+// SeedJournal is the optional capability Environment.Reset uses to undo a
+// training seed's terrain change: TakeReplacedBlocks returns every block
+// the agent's seeds overwrote since the last call, with what was there
+// before, and forgets them. Reset puts each Previous back (through
+// BlockRestorer), except where this Reset's clone is about to overwrite
+// the cell anyway. Without it a seeded ore placed into the floor and then
+// mined is restored as ore, and ore slowly piles up around the reset
+// origin of a working area that isn't re-cloned every Reset (see
+// Config.CloneAreaEvery).
+type SeedJournal interface {
+	TakeReplacedBlocks() []models.ReplacedBlock
 }

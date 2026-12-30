@@ -65,6 +65,15 @@ type Environment struct {
 	// next one (see BlockRestorer).
 	minedBlocks []minedBlock
 
+	// clonedOnce and resetsSinceClone back Config.CloneAreaEvery: whether
+	// a clone has ever completed, and how many Resets have completed since
+	// the last one without cloning. skippedClone is set by resetAttempt
+	// when it deliberately didn't clone, for Reset to count once the Reset
+	// succeeds (an attempt that is retried must not count twice).
+	clonedOnce       bool
+	resetsSinceClone int
+	skippedClone     bool
+
 	// inflight is the last dispatched action while it may still be running
 	// (a step that timed out leaves it going); see cancelInflight.
 	inflight *inflightAction
@@ -758,6 +767,9 @@ func (e *Environment) Reset(ctx context.Context) (rl.Observation, error) {
 	for attempt := 1; attempt <= resetOuterRetryAttempts; attempt++ {
 		obs, err := e.resetAttempt(ctx, episodeIndex)
 		if err == nil {
+			if e.skippedClone {
+				e.resetsSinceClone++
+			}
 			return obs, nil
 		}
 		lastErr = err
@@ -901,20 +913,41 @@ func (e *Environment) resetAttempt(ctx context.Context, episodeIndex int) (rl.Ob
 	e.cancelInflight()
 	e.dismountForReset()
 	e.stopSneakForReset()
+
+	// cloneNow: this Reset re-clones the working area (see
+	// Config.CloneAreaEvery). Restoring what the clone is about to paste
+	// over is wasted work - deferred is that part, put back only if the
+	// clone doesn't happen after all.
+	cloneNow := !skipAreaReset && e.cfg.CloneAreaFrom != nil && e.cloneDue()
+	e.skippedClone = !skipAreaReset && e.cfg.CloneAreaFrom != nil && !cloneNow
+	var deferred []pendingRestore
 	if e.cfg.NoWorldEdits {
 		// Nothing was seeded, and what the bot mined stays mined.
 		e.minedBlocks, e.farSeeded = nil, nil
+		if journal, ok := e.agent.(SeedJournal); ok {
+			journal.TakeReplacedBlocks()
+		}
 	} else {
 		e.clearRideVehicle(ctx, prevRideVehicleType)
 		e.clearAvoidMob(ctx, prevAvoidTargetMobType)
-		e.restoreMinedBlocks(ctx)
-		e.removeFarSeeded(ctx)
+		restores := e.takeWorldEditRestores()
+		if cloneNow {
+			if box, ok := e.cloneVolume(activeResetOrigin); ok {
+				restores, deferred = box.split(restores)
+			}
+		}
+		e.applyRestores(ctx, restores)
 		e.clearChainDrops(ctx)
 	}
 	if !skipAreaReset {
-		if e.cfg.CloneAreaFrom != nil {
-			e.cloneArea(ctx, activeResetOrigin)
-		} else {
+		switch {
+		case cloneNow:
+			if e.cloneArea(ctx, activeResetOrigin) {
+				e.clonedOnce, e.resetsSinceClone = true, 0
+			} else {
+				e.applyRestores(ctx, deferred)
+			}
+		case e.cfg.CloneAreaFrom == nil:
 			e.clearArea(ctx, activeResetOrigin)
 		}
 	}
@@ -5058,22 +5091,161 @@ func oreDropItemGuess(blockName string) string {
 	}
 }
 
-// restoreMinedBlocks puts back every block broken since the last Reset (see
-// BlockRestorer), before the bot is moved so nothing is restored under it
-// after it has walked into the hole. Best effort: a failed restore is
-// logged and skipped, never fails the Reset.
-func (e *Environment) restoreMinedBlocks(ctx context.Context) {
-	blocks := e.minedBlocks
-	e.minedBlocks = nil
+// pendingRestore is one block Reset puts back: name at (x, y, z).
+type pendingRestore struct {
+	x, y, z int
+	name    string
+}
+
+// takeWorldEditRestores collects, and forgets, everything the previous
+// episode changed that Reset puts back:
+//
+//  1. every block broken since the last Reset (see BlockRestorer), as it was;
+//  2. every cell a seed overwrote (see SeedJournal), as it was before the
+//     first seed there - this wins over 1, so a seeded ore the bot then
+//     mined goes back to the floor it replaced, not to ore;
+//  3. every block seeded or placed on top of the ground (seedFarTargets'
+//     blocks and the chain episode's placed tables), as air - unless 2
+//     already knows what was there.
+//
+// Restoring happens before the bot is moved, so nothing is restored under it
+// after it has walked into the hole.
+func (e *Environment) takeWorldEditRestores() []pendingRestore {
+	mined, far := e.minedBlocks, e.farSeeded
+	e.minedBlocks, e.farSeeded = nil, nil
+	var journal []models.ReplacedBlock
+	if j, ok := e.agent.(SeedJournal); ok {
+		journal = j.TakeReplacedBlocks()
+	}
+	original := make(map[[3]int]string, len(journal))
+	var journalOrder [][3]int
+	for _, r := range journal {
+		k := [3]int{r.X, r.Y, r.Z}
+		if _, seen := original[k]; !seen { // the oldest entry is the real original
+			original[k] = r.Previous
+			journalOrder = append(journalOrder, k)
+		}
+	}
+	var out []pendingRestore
+	for _, b := range mined {
+		if _, seeded := original[[3]int{b.x, b.y, b.z}]; !seeded {
+			out = append(out, pendingRestore{b.x, b.y, b.z, b.name})
+		}
+	}
+	for _, k := range journalOrder {
+		out = append(out, pendingRestore{k[0], k[1], k[2], original[k]})
+	}
+	for _, b := range far {
+		if _, seeded := original[[3]int{b.x, b.y, b.z}]; !seeded {
+			out = append(out, pendingRestore{b.x, b.y, b.z, "minecraft:air"})
+		}
+	}
+	return out
+}
+
+// applyRestores puts each block back through BlockRestorer. Best effort: a
+// failed restore is logged and skipped, never fails the Reset.
+func (e *Environment) applyRestores(ctx context.Context, restores []pendingRestore) {
+	if len(restores) == 0 {
+		return
+	}
 	restorer, ok := e.agent.(BlockRestorer)
 	if !ok {
 		return
 	}
-	for _, b := range blocks {
+	for _, b := range restores {
 		if err := restorer.RestoreBlock(ctx, b.x, b.y, b.z, b.name); err != nil {
-			log.Printf("rlenv: restoring mined %s at (%d,%d,%d): %v", b.name, b.x, b.y, b.z, err)
+			log.Printf("rlenv: restoring %s at (%d,%d,%d): %v", b.name, b.x, b.y, b.z, err)
 		}
 	}
+}
+
+// cloneDue reports whether this Reset re-clones the working area under
+// Config.CloneAreaEvery.
+func (e *Environment) cloneDue() bool {
+	every := e.cfg.CloneAreaEvery
+	switch {
+	case !e.clonedOnce || every == 0 || every == 1:
+		return true
+	case every < 0:
+		return false
+	default:
+		return e.resetsSinceClone >= every-1
+	}
+}
+
+// cloneBox is the inclusive block box cloneArea pastes over.
+type cloneBox struct{ x1, y1, z1, x2, y2, z2 int }
+
+func (b cloneBox) contains(x, y, z int) bool {
+	return x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2 && z >= b.z1 && z <= b.z2
+}
+
+// split separates restores into those outside the box and those inside it.
+func (b cloneBox) split(restores []pendingRestore) (outside, inside []pendingRestore) {
+	for _, r := range restores {
+		if b.contains(r.x, r.y, r.z) {
+			inside = append(inside, r)
+		} else {
+			outside = append(outside, r)
+		}
+	}
+	return outside, inside
+}
+
+// cloneVolume is the box cloneArea would paste over for resetOrigin, and
+// whether it would paste at all.
+func (e *Environment) cloneVolume(resetOrigin *[3]float64) (cloneBox, bool) {
+	g, ok := e.cloneGeometry(resetOrigin)
+	if !ok {
+		return cloneBox{}, false
+	}
+	return cloneBox{g.dx - g.r, g.sy - g.depth, g.dz - g.r, g.dx + g.r, g.sy + g.height, g.dz + g.r}, true
+}
+
+// cloneGeom is cloneArea's resolved geometry: radius, height and depth
+// (defaults applied), the template's ground Y, and the destination's X/Z.
+type cloneGeom struct{ r, height, depth, sy, dx, dz, bandSize int }
+
+// cloneDims is cloneArea's radius, height and depth with their defaults
+// applied (radius 0 means no clone).
+func (e *Environment) cloneDims() (r, height, depth int) {
+	r, height, depth = e.cfg.CloneAreaRadius, e.cfg.CloneAreaHeight, e.cfg.CloneAreaDepth
+	if height <= 0 {
+		height = defaultClearAreaHeight
+	}
+	if depth <= 0 {
+		depth = defaultCloneAreaDepth
+	}
+	if r <= 0 {
+		r = e.cfg.ClearAreaRadius
+	}
+	return r, height, depth
+}
+
+// cloneGeometry resolves cloneArea's geometry, or false when cloneArea
+// wouldn't clone (no template or origin, no cloner, no radius, or a box
+// /clone can't take).
+func (e *Environment) cloneGeometry(resetOrigin *[3]float64) (cloneGeom, bool) {
+	if e.cfg.CloneAreaFrom == nil || resetOrigin == nil {
+		return cloneGeom{}, false
+	}
+	if _, ok := e.agent.(AreaCloner); !ok {
+		return cloneGeom{}, false
+	}
+	var g cloneGeom
+	g.r, g.height, g.depth = e.cloneDims()
+	if g.r <= 0 {
+		return cloneGeom{}, false
+	}
+	bandSize, ok := cloneAreaZBandSize(2*g.r+1, g.height+g.depth+1)
+	if !ok {
+		return cloneGeom{}, false
+	}
+	g.bandSize = bandSize
+	g.sy = int(math.Floor(e.cfg.CloneAreaFrom[1]))
+	g.dx, g.dz = int(math.Floor(resetOrigin[0])), int(math.Floor(resetOrigin[2]))
+	return g, true
 }
 
 // defaultClearAreaHeight is Config.ClearAreaHeight's default.
@@ -5187,6 +5359,8 @@ func cloneAreaZBandSize(xSpan, ySpan int) (bandSize int, ok bool) {
 	return vanillaCloneBlockLimit / perRow, true
 }
 
+// cloneArea reports whether it pasted the whole box (cloneVolume).
+//
 // cloneArea restores the space around resetOrigin (this episode's
 // effective reset destination - see clearArea's own doc comment) to a
 // known-good template (see Config.CloneAreaFrom's own doc comment for
@@ -5207,39 +5381,21 @@ func cloneAreaZBandSize(xSpan, ySpan int) (bandSize int, ok bool) {
 // xSpan*ySpan that doesn't would need a 2-axis split this doesn't attempt,
 // and cloneAreaZBandSize's own ok=false return makes that case a clear
 // no-op (logged) instead of a doomed, oversized RCON command.
-func (e *Environment) cloneArea(ctx context.Context, resetOrigin *[3]float64) {
-	if e.cfg.CloneAreaFrom == nil || resetOrigin == nil {
-		return
-	}
-	cloner, ok := e.agent.(AreaCloner)
+func (e *Environment) cloneArea(ctx context.Context, resetOrigin *[3]float64) bool {
+	g, ok := e.cloneGeometry(resetOrigin)
 	if !ok {
-		return
+		if r, h, d := e.cloneDims(); e.cfg.CloneAreaFrom != nil && resetOrigin != nil && r > 0 {
+			if _, fits := cloneAreaZBandSize(2*r+1, h+d+1); !fits {
+				log.Printf("rlenv: clone-area-from radius %d/height %d/depth %d (%d x %d blocks per Z row) exceeds vanilla's %d-block /clone limit even one Z row at a time - reduce one of them", r, h, d, 2*r+1, h+d+1, vanillaCloneBlockLimit)
+			}
+		}
+		return false
 	}
-	height := e.cfg.CloneAreaHeight
-	if height <= 0 {
-		height = defaultClearAreaHeight
-	}
-	depth := e.cfg.CloneAreaDepth
-	if depth <= 0 {
-		depth = defaultCloneAreaDepth
-	}
-	r := e.cfg.CloneAreaRadius
-	if r <= 0 {
-		r = e.cfg.ClearAreaRadius
-	}
-	if r <= 0 {
-		return
-	}
-	xSpan := 2*r + 1
-	ySpan := height + depth + 1
-	bandSize, ok := cloneAreaZBandSize(xSpan, ySpan)
-	if !ok {
-		log.Printf("rlenv: clone-area-from radius %d/height %d/depth %d (%d x %d blocks per Z row) exceeds vanilla's %d-block /clone limit even one Z row at a time - reduce one of them", r, height, depth, xSpan, ySpan, vanillaCloneBlockLimit)
-		return
-	}
+	cloner := e.agent.(AreaCloner)
+	r, height, depth, bandSize := g.r, g.height, g.depth, g.bandSize
 
 	src := *e.cfg.CloneAreaFrom
-	sx, sy, sz := int(math.Floor(src[0])), int(math.Floor(src[1])), int(math.Floor(src[2]))
+	sx, sy, sz := int(math.Floor(src[0])), g.sy, int(math.Floor(src[2]))
 	// Jittering sx/sz (not sy - CloneAreaFrom's own doc comment requires
 	// every destination to share its exact ground height) picks a
 	// different window of the source template each Reset - see
@@ -5253,8 +5409,7 @@ func (e *Environment) cloneArea(ctx context.Context, resetOrigin *[3]float64) {
 	// dy is CloneAreaFrom's own Y, not ResetOrigin's - the entire point of
 	// cloning over clearing (see CloneAreaFrom's doc comment): no boundary
 	// is ever computed from the bot's own, possibly-imprecise position.
-	o := *resetOrigin
-	dx, dz := int(math.Floor(o[0])), int(math.Floor(o[2]))
+	dx, dz := g.dx, g.dz
 
 	// Lift the bot clear of the destination column's own Y-range
 	// (dy-depth..dy+height, identical every Reset since it's keyed off
@@ -5300,7 +5455,7 @@ func (e *Environment) cloneArea(ctx context.Context, resetOrigin *[3]float64) {
 		pos, _, _, posOk := e.agent.GetPosition()
 		if !posOk {
 			log.Printf("rlenv: skipping clone onto (%d,%d,%d) this attempt - bot position unknown, can't confirm the pre-paste lift", dx, sy, dz)
-			return
+			return false
 		}
 		// Only actually lift if the bot isn't already clear of the
 		// destination column on EITHER side - see
@@ -5323,7 +5478,7 @@ func (e *Environment) cloneArea(ctx context.Context, resetOrigin *[3]float64) {
 			safeY := float64(sy + height + cloneAreaLiftClearance)
 			if err := resetAgent.TeleportTo(ctx, pos.X, safeY, pos.Z); err != nil {
 				log.Printf("rlenv: skipping clone onto (%d,%d,%d) this attempt - lifting clear first failed: %v", dx, sy, dz, err)
-				return
+				return false
 			}
 		}
 	}
@@ -5335,9 +5490,10 @@ func (e *Environment) cloneArea(ctx context.Context, resetOrigin *[3]float64) {
 		}
 		if err := cloner.CloneArea(ctx, sx-r, sy-depth, sz+zOffset, sx+r, sy+height, sz+zEnd, dx-r, sy-depth, dz+zOffset); err != nil {
 			log.Printf("rlenv: cloning area from (%d,%d,%d) onto (%d,%d,%d), Z band [%d,%d]: %v", sx, sy, sz, dx, sy, dz, zOffset, zEnd, err)
-			return
+			return false
 		}
 	}
+	return true
 }
 
 // collectDropsTimeout bounds one collectDrops call: a few drops at a walk

@@ -156,7 +156,7 @@ func (a *agent) SeedNearbyBlock(ctx context.Context, blockName string, radius in
 		return fmt.Errorf("seed nearby block: position not yet known")
 	}
 	x, y, z := seedBlockCoords(pos.X, pos.Y, pos.Z)
-	if _, err := a.cfg.RCON.SetBlock(ctx, x, y, z, normalizeItemName(blockName), "replace").Exec(ctx); err != nil {
+	if err := a.seedSetBlock(ctx, x, y, z, normalizeItemName(blockName)); err != nil {
 		return fmt.Errorf("setblock via RCON: %w", err)
 	}
 
@@ -379,7 +379,7 @@ func (a *agent) SeedBlockAt(ctx context.Context, blockName string, x, y, z int) 
 	if a.cfg.RCON == nil {
 		return fmt.Errorf("seed block at: RCON not configured for this agent")
 	}
-	if _, err := a.cfg.RCON.SetBlock(ctx, int64(x), int64(y), int64(z), normalizeItemName(blockName), "replace").Exec(ctx); err != nil {
+	if err := a.seedSetBlock(ctx, int64(x), int64(y), int64(z), normalizeItemName(blockName)); err != nil {
 		return fmt.Errorf("setblock via RCON: %w", err)
 	}
 	return nil

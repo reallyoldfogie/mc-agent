@@ -848,6 +848,20 @@ type Config struct {
 	// jittered window still has a solvable layout - this field only picks
 	// where to clone *from*, it doesn't seed anything itself.
 	CloneAreaJitter int
+	// CloneAreaEvery sets how often Reset re-clones the working area from
+	// CloneAreaFrom. 0 or 1 (the default): every Reset, unchanged
+	// behavior. N > 1: every Nth Reset, starting with the first; the
+	// Resets in between only put back what the previous episode changed -
+	// the blocks it mined (BlockRestorer), the terrain its seeds
+	// overwrote (SeedJournal) and the blocks seeded or placed on top of
+	// the ground - which costs a few /setblock commands instead of a
+	// clone of the whole working area. Negative: only the first Reset
+	// clones. A clone that doesn't happen (its pre-paste lift failed) is
+	// retried at the next Reset. Resets with TaskOverride.SkipAreaReset
+	// don't count. The trade-off: between clones a bot sees the same
+	// ore layout in its working area, since CloneAreaJitter only varies
+	// it when a clone happens.
+	CloneAreaEvery int
 
 	// MemoryResetClearRadius, if > 0, makes each Reset (for an episode
 	// where mineTargetMemoryEnabled() is true) invalidate every sighting

@@ -155,7 +155,7 @@ func (a *agent) SeedReachableBlock(ctx context.Context, blockName string, radius
 	if !found {
 		return a.SeedNearbyBlock(ctx, blockName, radius)
 	}
-	if _, err := a.cfg.RCON.SetBlock(ctx, int64(cx), int64(cy), int64(cz), normalizeItemName(blockName), "replace").Exec(ctx); err != nil {
+	if err := a.seedSetBlock(ctx, int64(cx), int64(cy), int64(cz), normalizeItemName(blockName)); err != nil {
 		return fmt.Errorf("setblock via RCON: %w", err)
 	}
 	deadline := time.Now().Add(seedSyncTimeout)

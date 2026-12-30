@@ -134,8 +134,10 @@ type fakeAgent struct {
 	// Environment's before/after BlockNameAt diff (see environment.go's
 	// Step) sees a real change, the same way MoveToWithChat's fake actually
 	// moves the tracked position rather than just recording the call.
-	mineBlockName                      string
-	restoredBlocks                     []restoredBlock
+	mineBlockName  string
+	restoredBlocks []restoredBlock
+	// replacedBlocks is what TakeReplacedBlocks hands Reset (rlenv.SeedJournal).
+	replacedBlocks                     []models.ReplacedBlock
 	clearedBoxes                       []clearedBox
 	clonedAreas                        []clonedArea
 	seedBlockAtCalls                   []farSeedCall

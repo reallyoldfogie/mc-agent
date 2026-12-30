@@ -42,10 +42,10 @@ func (a *agent) SeedBed(ctx context.Context, radius int) error {
 	x, y, z := seedBlockCoords(pos.X, pos.Y, pos.Z)
 	footState := seedBedColor + "[facing=north,part=foot]"
 	headState := seedBedColor + "[facing=north,part=head]"
-	if _, err := a.cfg.RCON.SetBlock(ctx, x, y, z, footState, "replace").Exec(ctx); err != nil {
+	if err := a.seedSetBlock(ctx, x, y, z, footState); err != nil {
 		return fmt.Errorf("setblock bed foot via RCON: %w", err)
 	}
-	if _, err := a.cfg.RCON.SetBlock(ctx, x, y, z-1, headState, "replace").Exec(ctx); err != nil {
+	if err := a.seedSetBlock(ctx, x, y, z-1, headState); err != nil {
 		return fmt.Errorf("setblock bed head via RCON: %w", err)
 	}
 

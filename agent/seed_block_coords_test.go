@@ -52,6 +52,9 @@ func TestAgentSatisfiesRLResetCapabilities(t *testing.T) {
 	if _, ok := agentInt.(rlenv.ResetAgent); !ok {
 		t.Error("agent must satisfy rlenv.ResetAgent")
 	}
+	if _, ok := agentInt.(rlenv.SeedJournal); !ok {
+		t.Error("agent must satisfy rlenv.SeedJournal")
+	}
 }
 
 // execOnlyRCON satisfies testenv.RCONHelper for the one method ClearAir
