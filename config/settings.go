@@ -219,8 +219,13 @@ type EnvSettings struct {
 	// by whichever command uses this, not here) — rlenv.Environment.Reset
 	// also requires the live agent to implement rlenv.ResetAgent, which
 	// *agent already satisfies unconditionally.
-	UseResetOrigin bool       `json:"use_reset_origin"`
-	ResetOrigin    [3]float64 `json:"reset_origin"`
+	//
+	// reset_origin's Y may be "#" (SurfaceYMarker): the caller detects the
+	// world's ground height at X/Z before building the environment, so a
+	// change of superflat layers needs no config change. ToRlenvConfig
+	// passes an unresolved Y through as NaN, which rlenv.New refuses.
+	UseResetOrigin bool   `json:"use_reset_origin"`
+	ResetOrigin    Origin `json:"reset_origin"`
 
 	// StuckTimeout mirrors rlenv.Config.StuckTimeout directly — 0 (the
 	// default) disables it, matching that field's own zero-value contract,
@@ -254,7 +259,7 @@ func (e EnvSettings) ToRlenvConfig() rlenv.Config {
 		cfg.Seeder = rlenv.DefaultEpisodeSeeder
 	}
 	if e.UseResetOrigin {
-		origin := e.ResetOrigin
+		origin := [3]float64(e.ResetOrigin)
 		cfg.ResetOrigin = &origin
 	}
 	return cfg

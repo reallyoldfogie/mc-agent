@@ -14,6 +14,7 @@ var (
 	errSeederRequiresSeedAgent         = errors.New("rlenv: Config.Seeder is set but agent does not implement SeedAgent")
 	errFarSeedRequiresFarSeedAgent     = errors.New("rlenv: a go-there-then-mine/craft episode was posed but agent does not implement FarSeedAgent")
 	errResetOriginRequiresResetAgent   = errors.New("rlenv: Config.ResetOrigin is set but agent does not implement ResetAgent")
+	errResetOriginNotANumber           = errors.New(`rlenv: Config.ResetOrigin has a coordinate that is not a number (a reset_origin Y of "#" must be replaced with the detected ground height before the environment is built)`)
 	errNoWorldEditsConflict            = errors.New("rlenv: Config.NoWorldEdits is set alongside settings that edit the world")
 	errNoWorldEditsResetOrigin         = errors.New("rlenv: Config.NoWorldEdits is set but this episode's TaskSelector override sets a ResetOrigin")
 )

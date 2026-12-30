@@ -2,6 +2,7 @@ package rlenv
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"strings"
 	"time"
@@ -1399,6 +1400,13 @@ func (c Config) validate() error {
 	}
 	if c.ChainStage < 0 || c.ChainStage > ChainMine {
 		return errChainStage
+	}
+	if c.ResetOrigin != nil {
+		for _, v := range c.ResetOrigin {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return errResetOriginNotANumber
+			}
+		}
 	}
 	if c.NoWorldEdits {
 		var edits []string
