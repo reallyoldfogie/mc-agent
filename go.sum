@@ -76,6 +76,8 @@ github.com/reallyoldfogie/mc-bot-go v0.2.13 h1:9S2U54bckJnFW1Z648nFmf+L1QonoX5KA
 github.com/reallyoldfogie/mc-bot-go v0.2.13/go.mod h1:a1PEyOa8tw4vgLPQHSKKYUkQmyxNV5Btdt9e+UVuDgA=
 github.com/reallyoldfogie/mc-client-test-go v0.3.0 h1:e2TeEAxjQRZyGTD8sFEX2SxDhXeqi4r7Sihb0VTqGbY=
 github.com/reallyoldfogie/mc-client-test-go v0.3.0/go.mod h1:dL6Ts3HmHcQLJ733f7xwAeWIuR7pHhBgSxrYBl7KFHU=
+github.com/reallyoldfogie/mc-client-test-go v0.3.1 h1:zTnVw6DGwLvTAfnJJveF3Kc6PuJWxTan/W0EMKHQzzM=
+github.com/reallyoldfogie/mc-client-test-go v0.3.1/go.mod h1:dL6Ts3HmHcQLJ733f7xwAeWIuR7pHhBgSxrYBl7KFHU=
 github.com/reallyoldfogie/mc-data-gen/loader v0.0.4 h1:UfLayatot4n1EhW6MKbm9vouHg9/QUsToXcExea9HFI=
 github.com/reallyoldfogie/mc-data-gen/loader v0.0.4/go.mod h1:CG/tCLZ5NpGVnT05ezX0wJJ2Pl/SxnhOd2xh4skMmmg=
 github.com/reallyoldfogie/mc-data-gen/loader v0.0.5 h1:HCW36SIrFXnvbITa47bt1Uy93W2U9J1AUF8EZ76aBa0=
