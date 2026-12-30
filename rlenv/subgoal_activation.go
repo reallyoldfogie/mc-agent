@@ -253,6 +253,7 @@ func (e *Environment) resetActivationState(x, y, z float64, reanchor bool) {
 		e.mineSearchAnchorX, e.mineSearchAnchorY, e.mineSearchAnchorZ = x, y, z
 		e.exploredQuadrants = [4]bool{}
 		e.buriedDepthBonusPaid = 0
+		e.buriedDigBlocksPaid = 0
 	}
 	e.mineBuriedExists = false
 	e.prevBlocksMinedCount = e.currentBlocksMinedCount()

@@ -380,6 +380,11 @@ type Environment struct {
 	// mine-search anchor this buried episode has already paid
 	// depthProgressBonus for (capped at buriedExploreDepth).
 	buriedDepthBonusPaid int
+	// buriedDigBlocksPaid is how many block breaks this episode has already
+	// been paid the dig bonus for, counted against Config.BuriedDigBonusCap.
+	// Cleared with buriedDepthBonusPaid at Reset, not at a subgoal
+	// activation, so re-activating a buried-mining goal can't refill it.
+	buriedDigBlocksPaid int64
 
 	// prevBlocksMinedCount is BlocksMinedCounter's last-read value, this
 	// episode's "before this step" baseline for digProgressBonus — Step
@@ -2342,6 +2347,35 @@ func (e *Environment) buriedTargetActive() bool {
 // signal rather than the exact known position.
 func (e *Environment) buriedTargetUnresolved() bool {
 	return e.buriedTargetActive() && !e.mineEverSeen
+}
+
+// payBuriedDig returns the dig reward for blocks confirmed broken this step
+// during a buried-target search: Config.BuriedDigBonus (default
+// digProgressBonus) per block, for no more than Config.BuriedDigBonusCap
+// blocks across the episode when a cap is set.
+func (e *Environment) payBuriedDig(blocks int64) float32 {
+	if cap := int64(e.cfg.BuriedDigBonusCap); cap > 0 {
+		blocks = min(blocks, max(cap-e.buriedDigBlocksPaid, 0))
+	}
+	if blocks <= 0 {
+		return 0
+	}
+	e.buriedDigBlocksPaid += blocks
+	bonus := e.cfg.BuriedDigBonus
+	if bonus <= 0 {
+		bonus = digProgressBonus
+	}
+	return bonus * float32(blocks)
+}
+
+// mineSuccessBonus is the reward for mining this episode's target:
+// Config.BuriedMineSuccessBonus for a MineTargetBuried episode when set,
+// otherwise builtin.
+func (e *Environment) mineSuccessBonus(builtin float32) float32 {
+	if e.cfg.MineTargetBuried && e.cfg.BuriedMineSuccessBonus > 0 {
+		return e.cfg.BuriedMineSuccessBonus
+	}
+	return builtin
 }
 
 // goToTargetActive reports whether ActionGoToTarget is currently a
@@ -4339,7 +4373,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		// it, but also can't retry collecting it here - see that doc
 		// comment's own note on this).
 		if !e.chainActive() && (!e.cfg.CollectDrops || collected > 0) {
-			reward += mineRewardBonus
+			reward += e.mineSuccessBonus(mineRewardBonus)
 			if !e.cfg.SubgoalControlled {
 				done = true
 				doneReason = "mine"
@@ -4394,7 +4428,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		doneReason = "fetchremembered"
 	}
 	if minedRememberedThisStep {
-		reward += mineRememberedRewardBonus
+		reward += e.mineSuccessBonus(mineRememberedRewardBonus)
 		done = true
 		doneReason = "mineremembered"
 	}
@@ -4737,7 +4771,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	minedCountNow := e.currentBlocksMinedCount()
 	if e.buriedTargetActive() {
 		if delta := minedCountNow - e.prevBlocksMinedCount; delta > 0 {
-			reward += digProgressBonus * float32(delta)
+			reward += e.payBuriedDig(delta)
 		}
 		// depthProgressBonus: once per whole block first reached below the
 		// mine-search anchor while the buried target is still unresolved,

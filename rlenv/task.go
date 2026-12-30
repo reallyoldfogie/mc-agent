@@ -934,6 +934,25 @@ type Config struct {
 	// negative.
 	TimePenalty float32
 
+	// BuriedDigBonus is the reward paid per confirmed block break during a
+	// buried-target search (mine_buried, and chain_mine's mining stage). 0
+	// means the built-in default, 1.5 (reward.go's digProgressBonus). Must
+	// not be negative.
+	BuriedDigBonus float32
+	// BuriedDigBonusCap is the most blocks per episode BuriedDigBonus is
+	// paid for; breaks past it earn nothing, so further digging only costs
+	// TimePenalty. 0 means no cap. Found live (mc-rsi-trainer, 2026-12-30):
+	// uncapped, 200 steps of digging without ever mining the target earned
+	// ~250 against ~150 for a success, and one bot ran out the clock on a
+	// fifth of its mine_buried episodes. Must not be negative.
+	BuriedDigBonusCap int
+	// BuriedMineSuccessBonus replaces the mine bonus (reward.go's
+	// mineRewardBonus, or mineRememberedRewardBonus via
+	// ActionMineRemembered) when a MineTargetBuried episode mines its
+	// target. 0 means the built-in default, 10. Ordinary mine and chain_mine
+	// episodes keep the built-in bonus. Must not be negative.
+	BuriedMineSuccessBonus float32
+
 	// NormalizeObservation scales every observation feature to roughly
 	// [-1, 1] (see NormalizedObservation), instead of handing the policy raw
 	// blocks and degrees. A network fed raw values (yaw up to +-180, distances
@@ -1411,6 +1430,9 @@ func (c Config) validate() error {
 	}
 	if c.TimePenalty < 0 {
 		return errTimePenalty
+	}
+	if c.BuriedDigBonus < 0 || c.BuriedDigBonusCap < 0 || c.BuriedMineSuccessBonus < 0 {
+		return errBuriedReward
 	}
 	if c.ChainStage < 0 || c.ChainStage > ChainMine {
 		return errChainStage

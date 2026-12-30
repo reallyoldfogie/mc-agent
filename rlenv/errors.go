@@ -5,6 +5,7 @@ import "errors"
 var (
 	errArrivalThreshold                = errors.New("rlenv: ArrivalThreshold must be > 0")
 	errTimePenalty                     = errors.New("rlenv: TimePenalty must not be negative")
+	errBuriedReward                    = errors.New("rlenv: BuriedDigBonus, BuriedDigBonusCap and BuriedMineSuccessBonus must not be negative")
 	errChainSeedRequiresChainSeedAgent = errors.New("rlenv: a chain episode needs an agent implementing ChainSeedAgent (and FarSeedAgent)")
 	errChainStage                      = errors.New("rlenv: Config.ChainStage must be 0 (off) or 1-4")
 	errStepTimeout                     = errors.New("rlenv: StepTimeout must be > 0")

@@ -45,6 +45,9 @@ const (
 	// Raised from 0.5 (docs/plans/21-buried-mining-success.md): multi-block
 	// dig must outweigh several steps of a non-trivial time penalty or the
 	// policy learns to skip buried episodes entirely.
+	// Config.BuriedDigBonus overrides the rate and Config.BuriedDigBonusCap
+	// limits how many blocks an episode is paid for: uncapped, running out
+	// the clock digging out-earned mining the target.
 	digProgressBonus float32 = 1.5
 	// depthProgressBonus is paid once per whole block of depth below the
 	// mine-search anchor first reached during a buried unresolved search,
