@@ -27,6 +27,7 @@ func Run(t *testing.T, factory memorystore.Factory) {
 	t.Run("DifferentItemAtSameSlotSupersedes", func(t *testing.T) { testDifferentItemAtSameSlotSupersedes(t, factory) })
 	t.Run("ForgetContainerSlotRemovesSighting", func(t *testing.T) { testForgetContainerSlotRemovesSighting(t, factory) })
 	t.Run("ForgetSightingRemovesLooseSighting", func(t *testing.T) { testForgetSightingRemovesLooseSighting(t, factory) })
+	t.Run("DifferentItemAtSamePositionSupersedes", func(t *testing.T) { testDifferentItemAtSamePositionSupersedes(t, factory) })
 	t.Run("SightingAtPositionFindsLooseSighting", func(t *testing.T) { testSightingAtPositionFindsLooseSighting(t, factory) })
 	t.Run("SightingAtPositionIgnoresContainerSightings", func(t *testing.T) { testSightingAtPositionIgnoresContainerSightings(t, factory) })
 	t.Run("MaxAgeFilter", func(t *testing.T) { testMaxAgeFilter(t, factory) })
@@ -220,6 +221,45 @@ func testForgetSightingRemovesLooseSighting(t *testing.T, factory memorystore.Fa
 	// an error.
 	require.NoError(t, store.ForgetSighting("minecraft:iron_ore", minedPos))
 	require.NoError(t, store.ForgetSighting("minecraft:nonexistent", memorystore.Position{X: 1, Y: 2, Z: 3}))
+}
+
+// testDifferentItemAtSamePositionSupersedes: only one loose item can
+// occupy a position, so recording a different one there replaces the old
+// record. Found live 2026-12-30: boltstore left the old coal_ore entry
+// behind when dirt_path was recorded at the same position, and once
+// dirt_path was forgotten nothing could clear the coal_ore, yet
+// NearestSighting kept returning it. Bots spent whole episodes digging
+// toward ore that wasn't there.
+func testDifferentItemAtSamePositionSupersedes(t *testing.T, factory memorystore.Factory) {
+	dir := t.TempDir()
+	store := open(t, factory, dir)
+	pos := memorystore.Position{X: 529, Y: 105, Z: -45}
+
+	require.NoError(t, store.RecordSighting(memorystore.Sighting{
+		ItemOrBlockName: "minecraft:coal_ore", Position: pos, ObservedAt: time.Now(),
+	}))
+	require.NoError(t, store.RecordSighting(memorystore.Sighting{
+		ItemOrBlockName: "minecraft:dirt_path", Position: pos, ObservedAt: time.Now(),
+	}))
+
+	_, found, err := store.NearestSighting("minecraft:coal_ore", memorystore.Position{}, memorystore.SightingQuery{})
+	require.NoError(t, err)
+	require.False(t, found, "coal_ore must not still be findable once dirt_path replaced it at the same position")
+	got, found, err := store.SightingAtPosition(pos)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "minecraft:dirt_path", got.ItemOrBlockName)
+
+	require.NoError(t, store.ForgetSighting("minecraft:dirt_path", pos))
+	near, err := store.SightingsNear(pos, 1, memorystore.SightingQuery{})
+	require.NoError(t, err)
+	require.Empty(t, near, "nothing may be left at the position once its only item is forgotten")
+
+	require.NoError(t, store.Close())
+	reopened := open(t, factory, dir)
+	_, found, err = reopened.NearestSighting("minecraft:coal_ore", memorystore.Position{}, memorystore.SightingQuery{})
+	require.NoError(t, err)
+	require.False(t, found, "the superseded coal_ore must not come back after a reopen")
 }
 
 // testSightingAtPositionFindsLooseSighting covers the position-keyed

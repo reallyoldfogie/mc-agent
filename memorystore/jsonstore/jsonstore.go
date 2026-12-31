@@ -78,10 +78,35 @@ func New(cfg memorystore.Config) (memorystore.Store, error) {
 		return nil, fmt.Errorf("jsonstore: read %s: %w", path, err)
 	}
 
+	s.contents.Sightings = newestLoosePerPosition(s.contents.Sightings)
 	for _, r := range s.contents.Reservations {
 		s.reserved[r.Position] = true
 	}
 	return s, nil
+}
+
+// newestLoosePerPosition keeps only the most recently observed loose
+// sighting at each position, for a file written before RecordSighting
+// replaced a different item at the same position. Container sightings
+// and the order of what's kept are unchanged.
+func newestLoosePerPosition(sightings []memorystore.Sighting) []memorystore.Sighting {
+	newest := map[memorystore.Position]int{}
+	for i, s := range sightings {
+		if s.Container != nil {
+			continue
+		}
+		if j, ok := newest[s.Position]; !ok || !s.ObservedAt.Before(sightings[j].ObservedAt) {
+			newest[s.Position] = i
+		}
+	}
+	kept := sightings[:0]
+	for i, s := range sightings {
+		if s.Container == nil && newest[s.Position] != i {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return kept
 }
 
 // RecordSighting implements memorystore.Store.
@@ -90,13 +115,21 @@ func (s *Store) RecordSighting(sighting memorystore.Sighting) error {
 	defer s.mu.Unlock()
 
 	for i, existing := range s.contents.Sightings {
-		if sameSighting(existing, sighting) {
+		if sameSighting(existing, sighting) || sameLoosePosition(existing, sighting) {
 			s.contents.Sightings[i] = sighting
 			return s.flushLocked()
 		}
 	}
 	s.contents.Sightings = append(s.contents.Sightings, sighting)
 	return s.flushLocked()
+}
+
+// sameLoosePosition reports whether a and b are loose sightings at the
+// same position. Only one loose item can occupy a position, so a
+// different item recorded there replaces the old record, as boltstore
+// does.
+func sameLoosePosition(a, b memorystore.Sighting) bool {
+	return a.Container == nil && b.Container == nil && a.Position == b.Position
 }
 
 // sameSighting reports whether a and b refer to the same remembered slot,

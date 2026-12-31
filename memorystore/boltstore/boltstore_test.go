@@ -1,6 +1,7 @@
 package boltstore
 
 import (
+	"encoding/json"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"github.com/reallyoldfogie/mc-agent/memorystore"
 	"github.com/reallyoldfogie/mc-agent/memorystore/storetest"
 	"github.com/stretchr/testify/require"
+	bolt "go.etcd.io/bbolt"
 )
 
 func TestConformance(t *testing.T) {
@@ -81,4 +83,46 @@ func TestCrashSafety(t *testing.T) {
 		}
 		_ = reopened.Close()
 	}
+}
+
+// TestNewRemovesOrphanedSightings: a store written before RecordSighting
+// replaced a superseded item can hold sightings the position index no
+// longer points at. Nothing but NearestSighting can see those, so New
+// removes them and leaves every indexed sighting alone.
+func TestNewRemovesOrphanedSightings(t *testing.T) {
+	dir := t.TempDir()
+	store, err := New(memorystore.Config{Dir: dir, AgentName: "bot"})
+	require.NoError(t, err)
+	kept := memorystore.Position{X: 1, Y: 110, Z: -5}
+	require.NoError(t, store.RecordSighting(memorystore.Sighting{ItemOrBlockName: "minecraft:coal_ore", Position: kept, ObservedAt: time.Now()}))
+	require.NoError(t, store.Close())
+
+	// Write the two orphan shapes the old RecordSighting could leave:
+	// no index entry at all, and an index entry naming another item.
+	noIndex := memorystore.Position{X: 529, Y: 105, Z: -45}
+	otherIndex := memorystore.Position{X: 1010, Y: 102, Z: -74}
+	db, err := bolt.Open(filepath.Join(dir, "bot.bbolt"), 0o644, nil)
+	require.NoError(t, err)
+	require.NoError(t, db.Update(func(tx *bolt.Tx) error {
+		for _, pos := range []memorystore.Position{noIndex, otherIndex} {
+			s := memorystore.Sighting{ItemOrBlockName: "minecraft:coal_ore", Position: pos, ObservedAt: time.Now()}
+			data, err := json.Marshal(s)
+			if err != nil {
+				return err
+			}
+			if err := tx.Bucket(sightingsBucket).Put(sightingKey(s), data); err != nil {
+				return err
+			}
+		}
+		return tx.Bucket(positionIndexBucket).Put(positionKey(otherIndex), []byte("minecraft:stone"))
+	}))
+	require.NoError(t, db.Close())
+
+	store, err = New(memorystore.Config{Dir: dir, AgentName: "bot"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	got, found, err := store.NearestSighting("minecraft:coal_ore", noIndex, memorystore.SightingQuery{})
+	require.NoError(t, err)
+	require.True(t, found, "the indexed sighting must survive")
+	require.Equal(t, kept, got.Position, "both orphans must be gone, leaving only the indexed sighting")
 }

@@ -101,3 +101,36 @@ func TestCrashSafety(t *testing.T) {
 		_ = reopened.Close()
 	}
 }
+
+// TestNewKeepsNewestLooseSightingPerPosition: a file written before
+// RecordSighting replaced a different item at the same position can hold
+// two loose sightings there. New keeps the newer one, and leaves
+// container sightings at that position alone.
+func TestNewKeepsNewestLooseSightingPerPosition(t *testing.T) {
+	dir := t.TempDir()
+	pos := memorystore.Position{X: 529, Y: 105, Z: -45}
+	now := time.Now()
+	contents := fileContents{Sightings: []memorystore.Sighting{
+		{ItemOrBlockName: "minecraft:dirt_path", Position: pos, ObservedAt: now},
+		{ItemOrBlockName: "minecraft:coal_ore", Position: pos, ObservedAt: now.Add(-time.Hour)},
+		{ItemOrBlockName: "minecraft:coal", Position: pos, ObservedAt: now.Add(-time.Hour), Container: &memorystore.ContainerRef{ContainerPos: pos, SlotIndex: 0}},
+	}}
+	data, err := json.Marshal(contents)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bot.json"), data, 0o644))
+
+	store, err := New(memorystore.Config{Dir: dir, AgentName: "bot"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	_, found, err := store.NearestSighting("minecraft:coal_ore", pos, memorystore.SightingQuery{})
+	require.NoError(t, err)
+	require.False(t, found, "the older coal_ore must be dropped")
+	got, found, err := store.SightingAtPosition(pos)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "minecraft:dirt_path", got.ItemOrBlockName)
+	_, found, err = store.NearestSighting("minecraft:coal", pos, memorystore.SightingQuery{ContainerOnly: true})
+	require.NoError(t, err)
+	require.True(t, found, "a container sighting at the same position must be kept")
+}

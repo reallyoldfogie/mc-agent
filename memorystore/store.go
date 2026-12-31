@@ -117,8 +117,10 @@ type SightingQuery struct {
 type Store interface {
 	// RecordSighting records (or refreshes, if an equivalent sighting of
 	// the same item/block at the same position — and, if set, the same
-	// Container+SlotIndex — already exists) a sighting. Must be durable
-	// before this returns; see the plan's "Reset/session lifetime."
+	// Container+SlotIndex — already exists) a sighting. A loose sighting
+	// of a different item at the same position replaces the old one:
+	// only one loose item can occupy a position. Must be durable before
+	// this returns; see the plan's "Reset/session lifetime."
 	RecordSighting(s Sighting) error
 
 	// NearestSighting returns the closest known sighting of

@@ -16,6 +16,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -92,16 +93,22 @@ func New(cfg memorystore.Config) (memorystore.Store, error) {
 	// including on a file created before containerSightingsBucket
 	// existed — createEmptyBoltFile only runs for a brand-new file, so a
 	// store that predates a bucket addition needs this to pick it up.
+	// Also removes orphaned sightings a store written before
+	// RecordSighting replaced a superseded item may still hold.
 	if err := db.Update(func(tx *bolt.Tx) error {
 		for _, bucket := range [][]byte{sightingsBucket, containerSightingsBucket, positionIndexBucket, reservationsBucket} {
 			if _, err := tx.CreateBucketIfNotExists(bucket); err != nil {
 				return err
 			}
 		}
-		return nil
+		removed, err := removeOrphanedSightings(tx)
+		if removed > 0 {
+			log.Printf("boltstore: removed %d orphaned sightings from %s", removed, path)
+		}
+		return err
 	}); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("boltstore: ensure buckets in %s: %w", path, err)
+		return nil, fmt.Errorf("boltstore: prepare %s: %w", path, err)
 	}
 
 	return &Store{db: db}, nil
@@ -293,11 +300,54 @@ func (s *Store) RecordSighting(sighting memorystore.Sighting) error {
 	key := sightingKey(sighting)
 	posKey := positionKey(sighting.Position)
 	return s.db.Update(func(tx *bolt.Tx) error {
-		if err := tx.Bucket(sightingsBucket).Put(key, data); err != nil {
+		sightings := tx.Bucket(sightingsBucket)
+		idx := tx.Bucket(positionIndexBucket)
+		// Only one loose item can occupy a position, so a different
+		// item recorded here replaces the old one. Without this delete
+		// the old item's entry stays in sightingsBucket after the index
+		// moves on: NearestSighting keeps finding it, while
+		// ForgetSightingsNear and SightingAtPosition, which go through
+		// the index, never can.
+		if old := idx.Get(posKey); old != nil && string(old) != sighting.ItemOrBlockName {
+			if err := sightings.Delete(sightingKey(memorystore.Sighting{ItemOrBlockName: string(old), Position: sighting.Position})); err != nil {
+				return err
+			}
+		}
+		if err := sightings.Put(key, data); err != nil {
 			return err
 		}
-		return tx.Bucket(positionIndexBucket).Put(posKey, []byte(sighting.ItemOrBlockName))
+		return idx.Put(posKey, []byte(sighting.ItemOrBlockName))
 	})
+}
+
+// removeOrphanedSightings deletes every loose sighting the position index
+// doesn't point at: entries a different item at the same position
+// superseded before RecordSighting removed them. Nothing can find or
+// clear these except NearestSighting, which keeps returning them. Returns
+// how many it removed.
+func removeOrphanedSightings(tx *bolt.Tx) (int, error) {
+	sightings := tx.Bucket(sightingsBucket)
+	idx := tx.Bucket(positionIndexBucket)
+	var orphans [][]byte
+	err := sightings.ForEach(func(k, _ []byte) error {
+		sep := bytes.IndexByte(k, 0)
+		if sep < 0 {
+			return nil
+		}
+		if current := idx.Get(k[sep+1:]); current == nil || !bytes.Equal(current, k[:sep]) {
+			orphans = append(orphans, bytes.Clone(k))
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, k := range orphans {
+		if err := sightings.Delete(k); err != nil {
+			return 0, err
+		}
+	}
+	return len(orphans), nil
 }
 
 // SightingAtPosition implements memorystore.Store. One point lookup in
