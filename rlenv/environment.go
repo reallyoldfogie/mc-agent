@@ -4319,6 +4319,11 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	// when the active subgoal's task succeeds this step - see
 	// SubgoalTermination.
 	subgoalTermination := ""
+	// minedCredited is set when the position-based mine check below pays
+	// its success bonus, so minedRememberedThisStep doesn't pay a second
+	// one for the same block: a block that drops itself (sand, gravel,
+	// dirt) raises InventoryCount(MineTargetBlock) the step it's collected.
+	minedCredited := false
 	if gotoActive && newDistance <= e.cfg.ArrivalThreshold {
 		if e.compositeGotoTask() {
 			// "Go there, then mine/craft/use-vault/clear-spawner":
@@ -4374,6 +4379,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		// comment's own note on this).
 		if !e.chainActive() && (!e.cfg.CollectDrops || collected > 0) {
 			reward += e.mineSuccessBonus(mineRewardBonus)
+			minedCredited = true
 			if !e.cfg.SubgoalControlled {
 				done = true
 				doneReason = "mine"
@@ -4427,10 +4433,26 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		done = true
 		doneReason = "fetchremembered"
 	}
-	if minedRememberedThisStep {
+	// Under subgoal control this is the mine subgoal's own outcome, like
+	// the position-based check: it ends the subgoal, and ends the episode
+	// as "mine" only when the episode goal is the one being pursued (see
+	// goalPursued below). Until 2026-12-31 it always ended the episode as
+	// "mineremembered", which the trainer counts as a failure: a goal
+	// mine that kept its drop the same step was scored as failing, and a
+	// helper mine ended its goto or craft episode early.
+	if minedRememberedThisStep && !minedCredited {
 		reward += e.mineSuccessBonus(mineRememberedRewardBonus)
-		done = true
-		doneReason = "mineremembered"
+		if !e.cfg.SubgoalControlled {
+			done = true
+			doneReason = "mineremembered"
+			if mined {
+				// The target block itself broke this step; only the
+				// drop chase missed the pickup.
+				doneReason = "mine"
+			}
+		} else {
+			subgoalTermination = "mine"
+		}
 	}
 	if gunpowderCollectedThisStep {
 		reward += creeperGunpowderRewardBonus

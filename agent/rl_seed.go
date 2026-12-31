@@ -981,18 +981,59 @@ func (a *agent) ClearInventory(ctx context.Context) error {
 	if _, err := a.cfg.RCON.Exec(ctx, fmt.Sprintf("clear %s", a.cfg.Name)); err != nil {
 		return fmt.Errorf("clear inventory via RCON: %w", err)
 	}
-	deadline := time.Now().Add(seedSyncTimeout)
+	emptied, err := a.waitInventoryEmpty(ctx)
+	if err != nil || emptied {
+		return err
+	}
+
+	// The server has cleared it, so our own copy has drifted: a slot the
+	// client got wrong is never corrected by later changes, since the
+	// server only sends what differs from what it believes it last sent
+	// (found live 2026-12-31: a stick stayed through every /clear until
+	// the trainer crashed). Ask for the whole inventory again.
+	a.containerSubsystemMu.RLock()
+	resyncer, ok := a.screenMgr.(inventoryResyncer)
+	a.containerSubsystemMu.RUnlock()
+	if !ok {
+		return fmt.Errorf("clear inventory: the bot's own inventory never emptied within %s", clearInventorySyncTimeout)
+	}
+	a.logf("[Agent %s] clear inventory: own inventory still not empty after %s; requesting a full resync from the server", a.cfg.Name, clearInventorySyncTimeout)
+	if err := resyncer.RequestInventoryResync(); err != nil {
+		return fmt.Errorf("clear inventory: requesting an inventory resync: %w", err)
+	}
+	emptied, err = a.waitInventoryEmpty(ctx)
+	if err != nil || emptied {
+		return err
+	}
+	return fmt.Errorf("clear inventory: the bot's own inventory never emptied within %s, even after a full resync", clearInventorySyncTimeout)
+}
+
+// inventoryResyncer is mc-bot-go's screen manager's RequestInventoryResync,
+// asserted rather than added to models.ScreenSubsystem so test doubles
+// needn't implement it.
+type inventoryResyncer interface {
+	RequestInventoryResync() error
+}
+
+// clearInventorySyncTimeout bounds each of ClearInventory's waits for the
+// bot's own inventory to empty. A variable so tests can shorten it.
+var clearInventorySyncTimeout = seedSyncTimeout
+
+// waitInventoryEmpty polls until inventoryEmpty, for up to
+// clearInventorySyncTimeout. It reports false, without an error, on timeout.
+func (a *agent) waitInventoryEmpty(ctx context.Context) (bool, error) {
+	deadline := time.Now().Add(clearInventorySyncTimeout)
 	for !a.inventoryEmpty() {
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("clear inventory: the bot's own inventory never emptied within %s", seedSyncTimeout)
+			return false, nil
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return false, ctx.Err()
 		case <-time.After(seedSyncPollInterval):
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // inventoryEmpty reports whether none of the items a chain episode cares
