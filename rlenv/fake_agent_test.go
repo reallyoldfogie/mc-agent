@@ -36,6 +36,13 @@ type fakeAgent struct {
 	moveToWithChatDelay time.Duration // if set, MoveToWithChat sleeps this long before returning
 	moveToCanceled      bool          // set when a delayed MoveTo observed its context being canceled
 	moveToWithChatCalls int
+	// moveVia, if set, is a path MoveTo walks through before arriving (or
+	// failing), dwelling moveViaDwell at each point (goal_approach_test.go).
+	moveVia      []models.V3
+	moveViaDwell time.Duration
+	// moveToErrFor, if set, is MoveTo's error for a given target (nil to
+	// arrive), overriding moveToWithChatErr.
+	moveToErrFor func(x, y, z float64) error
 
 	// Sleep/time-of-day simulation: bedX/Y/Z/bedFound is what
 	// FindNearestBed reports; timeOfDayTicks/timeOfDayKnown is what
@@ -1068,8 +1075,23 @@ func (f *fakeAgent) MoveTo(ctx context.Context, x, y, z float64, _ bool) error {
 	f.moveToWithChatCalls++
 	f.lastMoveToX, f.lastMoveToY, f.lastMoveToZ = x, y, z
 	err := f.moveToWithChatErr
+	if f.moveToErrFor != nil {
+		err = f.moveToErrFor(x, y, z)
+	}
 	delay := f.moveToWithChatDelay
+	via, dwell := f.moveVia, f.moveViaDwell
 	f.mu.Unlock()
+
+	{
+		for _, p := range via {
+			f.setPosition(p.X, p.Y, p.Z)
+			select {
+			case <-time.After(dwell):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
 
 	if delay > 0 {
 		select {

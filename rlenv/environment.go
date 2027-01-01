@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/rand"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/reallyoldfogie/cRL-go/pkg/rl"
@@ -51,6 +52,10 @@ type Environment struct {
 	// lastSubgoalTermination is the reason the active subgoal terminated on
 	// the most recent Step ("" if it didn't) - see SubgoalTermination.
 	lastSubgoalTermination string
+	// goalApproached latches that the bot reached the goto episode goal
+	// at some point this episode, under any subgoal (goal_approach.go).
+	// Set from awaitStep's position sampler, so atomic.
+	goalApproached atomic.Bool
 	// goal is the episode goal (episode_goal.go): the task Reset drew,
 	// kept across subgoal activations.
 	goal episodeGoal
@@ -760,6 +765,7 @@ func (e *Environment) ActionSpace() int { return NumActions }
 func (e *Environment) Reset(ctx context.Context) (rl.Observation, error) {
 	e.lastDoneReason = ""
 	e.lastSubgoalTermination = ""
+	e.resetGoalApproach()
 	// episodeIndex is captured once, before any retrying, and passed
 	// explicitly to every resetAttempt call below rather than letting it
 	// read e.episode itself - this is what keeps TaskSelector's "0 for the
@@ -3606,9 +3612,13 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	}
 	e.lastSubgoalTermination = ""
 
-	if _, _, _, ok := e.agent.GetPosition(); !ok {
+	startPos, _, _, ok := e.agent.GetPosition()
+	if !ok {
 		return rl.StepResult{}, errPositionUnknown
 	}
+	// Where an action left running by an earlier step took the bot in
+	// between steps (goal_approach.go).
+	e.noteGoalApproach(startPos.X, startPos.Y, startPos.Z)
 	e.moveAwayFromDamage(ctx)
 
 	dispatch, shouldDispatch, err := e.resolveDispatch(action)
@@ -3797,9 +3807,23 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 				// Counts the same as a timeout - see
 				// consecutiveStepTimeouts' own doc comment for why a
 				// fast, repeated failure needs the same give-up budget a
-				// slow one already had.
-				e.consecutiveStepTimeouts++
-				if pos, _, _, ok := e.agent.GetPosition(); ok && fromOk {
+				// slow one already had - unless it was a goto to the
+				// episode goal whose target cell has become unstandable
+				// (its floor dug out) and a standable cell that still
+				// reaches the goal exists: that retargets instead
+				// (goal_approach.go).
+				retargeted := false
+				if (dispatch.name == moveToActionName || dispatch.name == moveToAndSneakActionName) && errors.Is(actionErr, models.ErrGoalUnreachable) {
+					if tx, ty, tz, ok := e.goalApproachRetarget(); ok {
+						log.Printf("rlenv: goto goal target (%.2f,%.2f,%.2f) is unreachable, retargeting to standable (%.2f,%.2f,%.2f) that still reaches it - consecutiveStepTimeouts unchanged at %d agent=%s", e.targetX, e.targetY, e.targetZ, tx, ty, tz, e.consecutiveStepTimeouts, e.agent.Name())
+						e.targetX, e.targetY, e.targetZ = tx, ty, tz
+						retargeted = true
+					}
+				}
+				if !retargeted {
+					e.consecutiveStepTimeouts++
+				}
+				if pos, _, _, ok := e.agent.GetPosition(); ok && fromOk && !retargeted {
 					log.Printf("rlenv: dispatched %s (target=%s) from (%.2f,%.2f,%.2f) resolved with error at (%.2f,%.2f,%.2f): %v - consecutiveStepTimeouts now %d agent=%s", dispatch.name, dispatch.targetKind, fromPos.X, fromPos.Y, fromPos.Z, pos.X, pos.Y, pos.Z, actionErr, e.consecutiveStepTimeouts, e.agent.Name())
 				}
 				// mineRememberedDirectUnreachable's own give-up, independent
@@ -4852,6 +4876,21 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 		done = true
 		doneReason = "step_timeout"
 	}
+	// Reaching a goto episode goal ends the episode whichever subgoal is
+	// active, at whatever point in the step it happened, and counts
+	// toward TaskReward (goal_approach.go). It also outranks this step's
+	// timeout give-ups: the goal was reached.
+	e.noteGoalApproach(x, y, z)
+	goalAlreadyDone := (done && doneReason == "goto") || (subgoalTermination == "goto" && e.goalPursued())
+	if e.goalApproachTracking() && e.goalApproached.Load() && !goalAlreadyDone &&
+		(!done || doneReason == "step_timeout" || doneReason == "stuck_timeout") {
+		reward += arrivalBonus
+		helperTaskReward += arrivalBonus
+		e.arrived = true
+		done = true
+		doneReason = "goto"
+		subgoalTermination = ""
+	}
 	// The goal's own task succeeding ends the episode, as it would a flat
 	// one; a helper subgoal's success only re-decides (episode_goal.go).
 	if !done && subgoalTermination != "" && e.goalPursued() {
@@ -4998,6 +5037,8 @@ func observationsEqual(a, b []float32) bool {
 func (e *Environment) awaitStep(ctx context.Context, completion models.Completion) (resolved bool, actionErr error, interruptedByDamage bool, err error) {
 	stepCtx, cancel := context.WithTimeout(ctx, e.cfg.StepTimeout)
 	defer cancel()
+	stopSampling := e.startGoalApproachSampling()
+	defer stopSampling()
 	damageCh := e.agent.DamageSignal()
 	damaged := make(chan struct{})
 	go func() {
