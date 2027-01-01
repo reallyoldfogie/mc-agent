@@ -1,0 +1,683 @@
+{
+ "Steps": [
+  {
+   "Position": {
+    "X": 1271,
+    "Y": 113,
+    "Z": -22
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1270,
+    "Y": 112,
+    "Z": -22
+   },
+   "Movement": 5,
+   "Cost": 1.2000000000000002,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1270,
+    "Y": 111,
+    "Z": -23
+   },
+   "Movement": 5,
+   "Cost": 1.2000000000000002,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1271,
+    "Y": 111,
+    "Z": -23
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1271,
+    "Y": 111,
+    "Z": -24
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1272,
+    "Y": 111,
+    "Z": -24
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1272,
+    "Y": 111,
+    "Z": -25
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1273,
+    "Y": 111,
+    "Z": -25
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1273,
+    "Y": 111,
+    "Z": -26
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1274,
+    "Y": 111,
+    "Z": -26
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1275,
+    "Y": 112,
+    "Z": -26
+   },
+   "Movement": 4,
+   "Cost": 1.5,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1275,
+    "Y": 112,
+    "Z": -27
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1275,
+    "Y": 112,
+    "Z": -28
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1276,
+    "Y": 112,
+    "Z": -28
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1276,
+    "Y": 112,
+    "Z": -29
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1277,
+    "Y": 112,
+    "Z": -29
+   },
+   "Movement": 0,
+   "Cost": 0.9999999999999982,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1277,
+    "Y": 113,
+    "Z": -30
+   },
+   "Movement": 4,
+   "Cost": 1.5,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1278,
+    "Y": 113,
+    "Z": -30
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1278,
+    "Y": 113,
+    "Z": -31
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1279,
+    "Y": 113,
+    "Z": -31
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1279,
+    "Y": 113,
+    "Z": -32
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1280,
+    "Y": 113,
+    "Z": -32
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1281,
+    "Y": 114,
+    "Z": -32
+   },
+   "Movement": 4,
+   "Cost": 1.5,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1281,
+    "Y": 114,
+    "Z": -33
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1282,
+    "Y": 114,
+    "Z": -33
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1282,
+    "Y": 114,
+    "Z": -34
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1282,
+    "Y": 114,
+    "Z": -35
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1283,
+    "Y": 114,
+    "Z": -35
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1284,
+    "Y": 115,
+    "Z": -35
+   },
+   "Movement": 4,
+   "Cost": 1.5,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1284,
+    "Y": 115,
+    "Z": -36
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1285,
+    "Y": 115,
+    "Z": -36
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1285,
+    "Y": 115,
+    "Z": -37
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1285,
+    "Y": 115,
+    "Z": -38
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1286,
+    "Y": 115,
+    "Z": -38
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1286,
+    "Y": 116,
+    "Z": -39
+   },
+   "Movement": 4,
+   "Cost": 1.5,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1287,
+    "Y": 116,
+    "Z": -39
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1287,
+    "Y": 116,
+    "Z": -40
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1288,
+    "Y": 116,
+    "Z": -40
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1288,
+    "Y": 116,
+    "Z": -41
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1289,
+    "Y": 116,
+    "Z": -41
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1289,
+    "Y": 117,
+    "Z": -42
+   },
+   "Movement": 43,
+   "Cost": 22.000000000000007,
+   "VehicleEntityID": 0,
+   "MineTargets": [
+    {
+     "X": 1289,
+     "Y": 118,
+     "Z": -42
+    },
+    {
+     "X": 1289,
+     "Y": 117,
+     "Z": -42
+    }
+   ]
+  },
+  {
+   "Position": {
+    "X": 1289,
+    "Y": 118,
+    "Z": -43
+   },
+   "Movement": 43,
+   "Cost": 11,
+   "VehicleEntityID": 0,
+   "MineTargets": [
+    {
+     "X": 1289,
+     "Y": 118,
+     "Z": -43
+    }
+   ]
+  },
+  {
+   "Position": {
+    "X": 1289,
+    "Y": 119,
+    "Z": -42
+   },
+   "Movement": 4,
+   "Cost": 1.5,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1290,
+    "Y": 120,
+    "Z": -42
+   },
+   "Movement": 4,
+   "Cost": 1.5,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1291,
+    "Y": 120,
+    "Z": -41
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1292,
+    "Y": 120,
+    "Z": -40
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1293,
+    "Y": 120,
+    "Z": -39
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1294,
+    "Y": 120,
+    "Z": -38
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1295,
+    "Y": 120,
+    "Z": -39
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1296,
+    "Y": 120,
+    "Z": -40
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1297,
+    "Y": 120,
+    "Z": -41
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1298,
+    "Y": 120,
+    "Z": -42
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1299,
+    "Y": 120,
+    "Z": -43
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1300,
+    "Y": 120,
+    "Z": -44
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1301,
+    "Y": 120,
+    "Z": -45
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1302,
+    "Y": 120,
+    "Z": -46
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1303,
+    "Y": 120,
+    "Z": -47
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1304,
+    "Y": 120,
+    "Z": -48
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 1305,
+    "Y": 120,
+    "Z": -49
+   },
+   "Movement": 7,
+   "Cost": 0.9000000000000057,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  }
+ ],
+ "TotalCost": 92.40000000000009,
+ "StartPos": {
+  "X": 1270,
+  "Y": 113,
+  "Z": -22
+ },
+ "GoalPos": {
+  "X": 1305,
+  "Y": 120,
+  "Z": -49
+ },
+ "Found": true,
+ "SearchTime": 38
+}

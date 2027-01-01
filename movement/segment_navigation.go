@@ -96,6 +96,17 @@ func (pe *PhysicsMovementExecutor) SegmentNavigationStatus(id uint64) models.Seg
 	return pe.segmentSession.status
 }
 
+// SegmentNavigationProgress reports the running segment's current step
+// index and step count (models.SegmentProgressReporter).
+func (pe *PhysicsMovementExecutor) SegmentNavigationProgress(id uint64) (step, steps int, ok bool) {
+	pe.pathMu.RLock()
+	defer pe.pathMu.RUnlock()
+	if pe.segmentSession == nil || pe.segmentSession.status.ID != id || pe.currentPath == nil {
+		return 0, 0, false
+	}
+	return pe.currentStep, len(pe.currentPath.Steps), true
+}
+
 func (pe *PhysicsMovementExecutor) StopSegmentNavigation(id uint64) {
 	pe.stopSegmentNavigation(id, context.Canceled)
 }

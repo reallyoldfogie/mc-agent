@@ -3649,7 +3649,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 	if !shouldDispatch && e.inflight != nil {
 		e.consecutiveStepTimeouts++
 		if pos, _, _, ok := e.agent.GetPosition(); ok {
-			log.Printf("rlenv: step dispatched nothing while an earlier action %s (target=%s) from (%.2f,%.2f,%.2f) is still inflight at (%.2f,%.2f,%.2f) - consecutiveStepTimeouts now %d agent=%s", e.inflight.name, e.inflight.targetKind, e.inflight.fromX, e.inflight.fromY, e.inflight.fromZ, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
+			log.Printf("rlenv: step dispatched nothing while an earlier action %s (target=%s) from (%.2f,%.2f,%.2f) is still inflight at (%.2f,%.2f,%.2f)%s - consecutiveStepTimeouts now %d agent=%s", e.inflight.name, e.inflight.targetKind, e.inflight.fromX, e.inflight.fromY, e.inflight.fromZ, pos.X, pos.Y, pos.Z, e.navigationSummary(e.inflight.name), e.consecutiveStepTimeouts, e.agent.Name())
 		}
 	}
 
@@ -3824,7 +3824,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 					e.consecutiveStepTimeouts++
 				}
 				if pos, _, _, ok := e.agent.GetPosition(); ok && fromOk && !retargeted {
-					log.Printf("rlenv: dispatched %s (target=%s) from (%.2f,%.2f,%.2f) resolved with error at (%.2f,%.2f,%.2f): %v - consecutiveStepTimeouts now %d agent=%s", dispatch.name, dispatch.targetKind, fromPos.X, fromPos.Y, fromPos.Z, pos.X, pos.Y, pos.Z, actionErr, e.consecutiveStepTimeouts, e.agent.Name())
+					log.Printf("rlenv: dispatched %s (target=%s) from (%.2f,%.2f,%.2f) resolved with error at (%.2f,%.2f,%.2f): %v%s - consecutiveStepTimeouts now %d agent=%s", dispatch.name, dispatch.targetKind, fromPos.X, fromPos.Y, fromPos.Z, pos.X, pos.Y, pos.Z, actionErr, e.navigationSummary(dispatch.name), e.consecutiveStepTimeouts, e.agent.Name())
 				}
 				// mineRememberedDirectUnreachable's own give-up, independent
 				// of (and faster than) consecutiveStepTimeouts' budget above -
@@ -3888,7 +3888,7 @@ func (e *Environment) Step(ctx context.Context, action rl.Action) (rl.StepResult
 			} else {
 				e.consecutiveStepTimeouts++
 				if pos, _, _, ok := e.agent.GetPosition(); ok && fromOk {
-					log.Printf("rlenv: dispatched %s (target=%s) from (%.2f,%.2f,%.2f) did not resolve within StepTimeout at (%.2f,%.2f,%.2f) - consecutiveStepTimeouts now %d agent=%s", dispatch.name, dispatch.targetKind, fromPos.X, fromPos.Y, fromPos.Z, pos.X, pos.Y, pos.Z, e.consecutiveStepTimeouts, e.agent.Name())
+					log.Printf("rlenv: dispatched %s (target=%s) from (%.2f,%.2f,%.2f) did not resolve within StepTimeout at (%.2f,%.2f,%.2f)%s - consecutiveStepTimeouts now %d agent=%s", dispatch.name, dispatch.targetKind, fromPos.X, fromPos.Y, fromPos.Z, pos.X, pos.Y, pos.Z, e.navigationSummary(dispatch.name), e.consecutiveStepTimeouts, e.agent.Name())
 				}
 			}
 		}

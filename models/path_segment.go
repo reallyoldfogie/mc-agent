@@ -14,6 +14,28 @@ type NavigationStatistics struct {
 	Segments         uint64
 	BoundaryWaits    uint64
 	PlanningTime     time.Duration
+	// FirstPlanTime is how long the request's first plan took, before any
+	// movement could start.
+	FirstPlanTime time.Duration
+	// PlanFailures counts plan calls that returned an error; LastPlanError
+	// is the most recent one.
+	PlanFailures  uint64
+	LastPlanError string
+	// Recoveries counts executor revisions that were not a handoff to a
+	// queued extension (a recovery replaced the running path).
+	Recoveries uint64
+	// Phase is where the request is now: planning, executing, boundary_wait
+	// or done.
+	Phase string
+	// SegmentStep and SegmentSteps are the executor's position in the
+	// running segment, when the executor reports it.
+	SegmentStep, SegmentSteps int
+}
+
+// SegmentProgressReporter is an optional ContinuationExecutor extension
+// reporting how far through a running segment it is.
+type SegmentProgressReporter interface {
+	SegmentNavigationProgress(id uint64) (step, steps int, ok bool)
 }
 
 // TerrainKnowledge is independent of whether a detailed path has been cached.

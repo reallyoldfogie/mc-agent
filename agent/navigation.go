@@ -185,7 +185,7 @@ func (a *agent) navigateSegments(parent context.Context, planner models.SegmentP
 	request := a.navigationID
 	a.navigationCancel = cancel
 	a.navigationContext = ctx
-	a.navigationStats = models.NavigationStatistics{}
+	a.navigationStats = models.NavigationStatistics{Phase: "planning"}
 	events := make(chan models.ChunkPos, 1)
 	a.navigationEvents = events
 	a.navigationMu.Unlock()
@@ -203,17 +203,29 @@ func (a *agent) navigateSegments(parent context.Context, planner models.SegmentP
 		}
 		a.navigationMu.Unlock()
 	}()
+	defer a.recordNavigation(request, func(stats *models.NavigationStatistics) { stats.Phase = "done" })
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	find := func(searchCtx context.Context, from models.V3) (*models.PathSegment, error) {
+	find := func(searchCtx context.Context, from models.V3) (segment *models.PathSegment, err error) {
 		began := time.Now()
 		defer func() {
-			a.recordNavigation(request, func(stats *models.NavigationStatistics) { stats.PlanCalls++; stats.PlanningTime += time.Since(began) })
+			a.recordNavigation(request, func(stats *models.NavigationStatistics) {
+				elapsed := time.Since(began)
+				if stats.PlanCalls == 0 {
+					stats.FirstPlanTime = elapsed
+				}
+				stats.PlanCalls++
+				stats.PlanningTime += elapsed
+				if err != nil {
+					stats.PlanFailures++
+					stats.LastPlanError = err.Error()
+				}
+			})
 		}()
 		bounded, finish := context.WithTimeout(searchCtx, settings.PlanningTimeout())
 		defer finish()
-		segment, err := planner.FindSegment(bounded, from, goal, settings.LowLevelExpansions)
+		segment, err = planner.FindSegment(bounded, from, goal, settings.LowLevelExpansions)
 		if err != nil {
 			return nil, err
 		}
@@ -369,7 +381,7 @@ func (a *agent) runContinuations(ctx context.Context, request uint64, executor m
 		}
 		session = snapshot
 		segments++
-		a.recordNavigation(request, func(stats *models.NavigationStatistics) { stats.Segments++ })
+		a.recordNavigation(request, func(stats *models.NavigationStatistics) { stats.Segments++; stats.Phase = "executing" })
 		stoppedAt = time.Time{}
 		return nil
 	}
@@ -397,12 +409,19 @@ func (a *agent) runContinuations(ctx context.Context, request uint64, executor m
 				}
 				return status.Err
 			}
+			if reporter, reports := executor.(models.SegmentProgressReporter); reports {
+				if step, steps, known := reporter.SegmentNavigationProgress(session.ID); known {
+					a.recordNavigation(request, func(stats *models.NavigationStatistics) { stats.SegmentStep, stats.SegmentSteps = step, steps })
+				}
+			}
 			if status.Revision != session.Revision {
 				if pending != nil && status.Endpoint == pending.Path.GoalPos {
 					current, pending = pending, nil
 					segments++
 					a.recordNavigation(request, func(stats *models.NavigationStatistics) { stats.Segments++; stats.Handoffs++ })
 					stoppedAt = time.Time{}
+				} else {
+					a.recordNavigation(request, func(stats *models.NavigationStatistics) { stats.Recoveries++ })
 				}
 				pending = nil
 				ready = nil
@@ -433,7 +452,7 @@ func (a *agent) runContinuations(ctx context.Context, request uint64, executor m
 			if stoppedAt.IsZero() {
 				stoppedAt = time.Now()
 				attempted = ""
-				a.recordNavigation(request, func(stats *models.NavigationStatistics) { stats.BoundaryWaits++ })
+				a.recordNavigation(request, func(stats *models.NavigationStatistics) { stats.BoundaryWaits++; stats.Phase = "boundary_wait" })
 			}
 			if time.Since(stoppedAt) >= settings.WaitTimeout() {
 				return fmt.Errorf("frontier wait expired: %w", models.ErrNavigationNoProgress)
