@@ -723,6 +723,12 @@ func (s screenManagerAdapter) SlotAt(windowID int, slot int) (mcscreen.Slot, boo
 			return mcscreen.Slot{}, false
 		}
 		return c.Slots[slot], true
+	case *mcscreen.GenericContainer:
+		slots := c.GetSlots()
+		if slot >= len(slots) {
+			return mcscreen.Slot{}, false
+		}
+		return slots[slot], true
 	default:
 		return mcscreen.Slot{}, false
 	}
@@ -763,9 +769,47 @@ func (s screenManagerAdapter) SetSlotAt(windowID int, slot int, data mcscreen.Sl
 			return false
 		}
 		c.Slots[slot] = data
+		s.mirrorPlayerRow(slot-c.Rows*9, data)
+		return true
+	case *mcscreen.GenericContainer:
+		// Crafting tables, furnaces and every other non-chest window.
+		// Without this case a click's prediction in one of them was
+		// dropped: the window kept showing the slot as it was before the
+		// click, and since the server sends nothing back for a click it
+		// predicted correctly, it stayed that way. Found live 2026-12-31:
+		// returning the leftover planks to their slot after each chest
+		// placement never showed up, so the next placement "picked up" a
+		// stale stack and, once a resync landed mid-placement, found no
+		// planks at all - craft chest failed ~90% of the time.
+		if err := c.OnSetSlot(slot, data); err != nil {
+			return false
+		}
+		s.mirrorPlayerRow(slot-c.PlayerSlotStart, data)
 		return true
 	default:
 		return false
+	}
+}
+
+// mirrorPlayerRow copies a prediction for an open container's player rows
+// into window 0, as mc-bot-go does for the server's own updates to those
+// rows (the server addresses the player's inventory through the open
+// window). Otherwise a click predicted correctly, which the server never
+// answers, left window 0 stale once the container closed. row is the
+// slot's offset from the container's first player row: 0-26 the main
+// inventory, 27-35 the hotbar; anything else is not a player slot.
+func (s screenManagerAdapter) mirrorPlayerRow(row int, data mcscreen.Slot) {
+	var target int
+	switch {
+	case row >= 0 && row < 27:
+		target = int(mcscreen.MainSlotStart) + row
+	case row >= 27 && row < 36:
+		target = int(mcscreen.HotbarSlotStart) + row - 27
+	default:
+		return
+	}
+	if inventory := s.manager.Inventory(); inventory != nil {
+		_ = inventory.OnSetSlot(target, data)
 	}
 }
 
