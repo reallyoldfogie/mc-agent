@@ -1,0 +1,171 @@
+{
+ "Steps": [
+  {
+   "Position": {
+    "X": 503,
+    "Y": 114,
+    "Z": -84
+   },
+   "Movement": 0,
+   "Cost": 1,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 503,
+    "Y": 113,
+    "Z": -85
+   },
+   "Movement": 5,
+   "Cost": 1.2000000000000002,
+   "VehicleEntityID": 0,
+   "MineTargets": null
+  },
+  {
+   "Position": {
+    "X": 502,
+    "Y": 113,
+    "Z": -85
+   },
+   "Movement": 39,
+   "Cost": 22,
+   "VehicleEntityID": 0,
+   "MineTargets": [
+    {
+     "X": 502,
+     "Y": 113,
+     "Z": -85
+    },
+    {
+     "X": 502,
+     "Y": 114,
+     "Z": -85
+    }
+   ]
+  },
+  {
+   "Position": {
+    "X": 502,
+    "Y": 113,
+    "Z": -86
+   },
+   "Movement": 39,
+   "Cost": 22.000000000000004,
+   "VehicleEntityID": 0,
+   "MineTargets": [
+    {
+     "X": 502,
+     "Y": 113,
+     "Z": -86
+    },
+    {
+     "X": 502,
+     "Y": 114,
+     "Z": -86
+    }
+   ]
+  },
+  {
+   "Position": {
+    "X": 502,
+    "Y": 113,
+    "Z": -87
+   },
+   "Movement": 39,
+   "Cost": 22,
+   "VehicleEntityID": 0,
+   "MineTargets": [
+    {
+     "X": 502,
+     "Y": 113,
+     "Z": -87
+    },
+    {
+     "X": 502,
+     "Y": 114,
+     "Z": -87
+    }
+   ]
+  },
+  {
+   "Position": {
+    "X": 501,
+    "Y": 113,
+    "Z": -87
+   },
+   "Movement": 39,
+   "Cost": 22,
+   "VehicleEntityID": 0,
+   "MineTargets": [
+    {
+     "X": 501,
+     "Y": 113,
+     "Z": -87
+    },
+    {
+     "X": 501,
+     "Y": 114,
+     "Z": -87
+    }
+   ]
+  },
+  {
+   "Position": {
+    "X": 501,
+    "Y": 113,
+    "Z": -88
+   },
+   "Movement": 39,
+   "Cost": 22,
+   "VehicleEntityID": 0,
+   "MineTargets": [
+    {
+     "X": 501,
+     "Y": 113,
+     "Z": -88
+    },
+    {
+     "X": 501,
+     "Y": 114,
+     "Z": -88
+    }
+   ]
+  },
+  {
+   "Position": {
+    "X": 500,
+    "Y": 113,
+    "Z": -88
+   },
+   "Movement": 39,
+   "Cost": 21.999999999999986,
+   "VehicleEntityID": 0,
+   "MineTargets": [
+    {
+     "X": 500,
+     "Y": 113,
+     "Z": -88
+    },
+    {
+     "X": 500,
+     "Y": 114,
+     "Z": -88
+    }
+   ]
+  }
+ ],
+ "TotalCost": 134.2,
+ "StartPos": {
+  "X": 503,
+  "Y": 114,
+  "Z": -85
+ },
+ "GoalPos": {
+  "X": 500,
+  "Y": 113,
+  "Z": -88
+ },
+ "Found": true,
+ "SearchTime": 14
+}

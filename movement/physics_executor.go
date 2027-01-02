@@ -2584,11 +2584,11 @@ func (pe *PhysicsMovementExecutor) generateNavigationInputsLocked() physics.Inpu
 	// descent. For every other step kind, though, an explicitly-requested
 	// standing sneak (StartSneaking/StopSneaking - e.g. from the
 	// ActionStartSneak/ActionStopSneak RL actions or following/manager.go)
-	// is safe to honor: sneaking doesn't hold a player in place on stairs,
-	// diagonals, or any other step kind the way it does on a ladder. See
-	// isClimbStepKind's own doc comment.
+	// is honored except on climbs (isClimbStepKind) and on a step down to
+	// a lower block whose drop is safe, where the sneak edge clamp would
+	// otherwise hold the bot at the ledge (applyStandingSneak).
 	inputs := pe.inputGen.GenerateInputs(pe.physicsState, step, 0)
-	if pe.standingSneakRequested() && !isClimbStepKind(step.Movement) {
+	if pe.applyStandingSneak(step, currentPos) {
 		inputs.Sneak = true
 	}
 
